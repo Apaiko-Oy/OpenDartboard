@@ -435,6 +435,34 @@ Authorization: Bearer <the board's credential>
 - `cameras` -- only once the board has counted them, and **omitted, never three noughts**,
   before then (#1474). A closed object: a fourth member is a 422.
 
+**How this start went (turnaus#2096).** Five more members, optional, on every beat at both
+doors (`src/utils/start_report.hpp` keeps them; turnaus#2090 is the server half):
+
+```
+{"condition":"READY","version":"0.1.23","cameras":{"fitted":3,"scoring":2,"dark":0},
+ "start":"01JEX3T0Q8Z5K2V7N4M6B1C9D0","startRequest":null,"calibration":"MEASURED",
+ "calibrationMs":8412,"calibrationFailures":[{"camera":3,"reason":"WIRES_UNCERTAIN"}]}
+```
+
+- `start` -- a ULID made once when the program starts, the same on every beat until it
+  stops; a restart is a new one. The log says it once: `START <ulid>`.
+- `startRequest` -- the `reference` of the recalibration request this start answers
+  (turnaus#1929's marker, `cache/recalibration_asked.txt`, which the stopping run writes and
+  this start reads), or `null`.
+- `calibration` -- `MEASURED` (looked at the board), `REUSED` (`--reuse-calibration`'s cache)
+  or `NOT_ATTEMPTED` (the cameras did not open, or a held geometry fault refused to
+  calibrate). **Omitted until it is known**: a board still calibrating has not yet not
+  attempted it.
+- `calibrationMs` -- once calibration has finished: from the start of the settle wait
+  (turnaus#2092) to the end of the detector's initialize, on the board's steady clock.
+- `calibrationFailures` -- once calibration has finished: one `{"camera": <from 1>,
+  "reason": "<REASON>"}` per camera that failed, empty when every camera calibrated. The
+  reason is the first refusal that camera recorded, from the list approved on 2026-12-09:
+  `NO_PICTURE`, `NO_BOARD`, `BOARD_CUT_OFF`, `BULL_NOT_FOUND`, `RING_NOT_FOUND`,
+  `WIRES_MISCOUNTED`, `WIRES_UNCERTAIN`, `OTHER`. A camera a later look or reading rescued
+  has not failed. `src/detector/geometry/calibration/calibration_reason.hpp` holds the
+  mapping and `testers/i2096_check.sh` (`2096-start`) holds it and the bytes.
+
 Nothing else goes in the body. `testers/i1882_check.sh` (`1882-beat-version`) holds the
 exact bytes and reads them off the wire.
 

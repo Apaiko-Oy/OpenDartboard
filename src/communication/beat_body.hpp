@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace beat_body
 {
@@ -93,12 +94,45 @@ namespace beat_body
         int dark = 0;
     };
 
+    /** turnaus#2096: one camera that failed to calibrate, and calibration_reason's word for why. */
+    struct CameraFailure
+    {
+        int camera = 0; // from 1
+        std::string reason;
+    };
+
+    /**
+     * turnaus#2096: how this start of the program went (src/utils/start_report.hpp keeps it).
+     *
+     *   start          a ULID made once when the program starts, the same on every beat
+     *   start_request  the `reference` of the recalibration request this start answers, or
+     *                  empty, sent as null
+     *   calibration    MEASURED, REUSED or NOT_ATTEMPTED; empty while it is not yet known,
+     *                  and then OMITTED -- a board still calibrating has not yet not
+     *                  attempted it
+     *   finished       calibration has finished, so the two below are sent
+     *   calibration_ms how long it took on the board's own clock
+     *   failures       one entry per camera that failed, empty when every camera calibrated
+     */
+    struct Start
+    {
+        std::string start;
+        std::string start_request;
+        std::string calibration;
+        bool finished = false;
+        long long calibration_ms = 0;
+        std::vector<CameraFailure> failures;
+    };
+
     /**
      * The whole body: `condition`, `version` on every beat, and `cameras` only when the
      * board has counted them (null here means it has not -- OMITTED, never three noughts;
      * #1474). `condition_word` is one of board_sight's words and needs no escaping.
+     * turnaus#2096: then `start`, `startRequest` and, as each is known, `calibration`,
+     * `calibrationMs` and `calibrationFailures` -- when `start` is given at all.
      */
-    inline std::string body(const char *condition_word, const std::string &version, const Census *cameras)
+    inline std::string body(const char *condition_word, const std::string &version, const Census *cameras,
+                            const Start *start = nullptr)
     {
         std::string out = std::string("{\"condition\":\"") + condition_word + "\"";
         out += ",\"version\":" + jsonString(statedVersion(version));
@@ -107,6 +141,28 @@ namespace beat_body
             out += ",\"cameras\":{\"fitted\":" + std::to_string(cameras->fitted) +
                    ",\"scoring\":" + std::to_string(cameras->scoring) +
                    ",\"dark\":" + std::to_string(cameras->dark) + "}";
+        }
+        if (start != nullptr && !start->start.empty())
+        {
+            out += ",\"start\":" + jsonString(start->start);
+            out += ",\"startRequest\":" + (start->start_request.empty() ? std::string("null")
+                                                                         : jsonString(start->start_request));
+            if (!start->calibration.empty())
+            {
+                out += ",\"calibration\":" + jsonString(start->calibration);
+                if (start->finished)
+                {
+                    out += ",\"calibrationMs\":" + std::to_string(start->calibration_ms);
+                    out += ",\"calibrationFailures\":[";
+                    for (std::size_t i = 0; i < start->failures.size(); i++)
+                    {
+                        out += (i ? "," : "") + std::string("{\"camera\":") +
+                               std::to_string(start->failures[i].camera) +
+                               ",\"reason\":" + jsonString(start->failures[i].reason) + "}";
+                    }
+                    out += "]";
+                }
+            }
         }
         return out + "}";
     }

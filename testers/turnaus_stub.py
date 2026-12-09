@@ -289,6 +289,11 @@ def pending_recalibration(now):
     return None
 
 
+# turnaus#2096: the optional keys a beat carries about its start. The server keeps them
+# (turnaus#2090); this stub records them and refuses nothing about them.
+START_REPORT_KEYS = ("start", "startRequest", "calibration", "calibrationMs", "calibrationFailures")
+
+
 def heard_recalibration(condition, cameras):
     """`Recalibrations::heard`, to the comparison: CALIBRATING starts it, READY or ERROR after
     that finishes it, and anything else (INITIALISING on a restart) is on the way."""
@@ -530,7 +535,8 @@ class Handler(BaseHTTPRequestHandler):
                     beats_now = state["casual_beats"]
                 record({"event": "casual_beat", "condition": condition, "auth_sha256_16": auth_digest,
                         "cameras": camera_report(body)[1], "cameras_raw": body.get("cameras"),
-                        "round": list(state["casual_round"])})
+                        "round": list(state["casual_round"]),
+                        "start_report": {k: body[k] for k in START_REPORT_KEYS if k in body}})
                 if GIVE_UP_AFTER_BEATS and beats_now >= GIVE_UP_AFTER_BEATS:
                     state["casual_given_up"] = True
                     state["casual_round"] = []
@@ -652,7 +658,10 @@ class Handler(BaseHTTPRequestHandler):
                     # turnaus#1882: the version as stored (null is *has not said*) and as
                     # it came over the wire.
                     "version": version, "version_why": ver_why,
-                    "version_raw": body.get("version")})
+                    "version_raw": body.get("version"),
+                    # turnaus#2096: how the start went, as it came over the wire; a key the
+                    # board did not send is absent here too.
+                    "start_report": {k: body[k] for k in START_REPORT_KEYS if k in body}})
             with lock:
                 heard_recalibration(condition, cam_report)  # turnaus#1929
             # turnaus#1853: once. Until then every generation was revoked after its own

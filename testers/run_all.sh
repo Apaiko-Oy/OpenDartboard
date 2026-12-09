@@ -1356,6 +1356,13 @@ tester 1929-recalibrate   "bash '$T/i1929_check.sh'"
 # camera_settle.hpp, each predicted to turn named assertions red. Compiles only.
 # MEASURED 2026-12-09 on the 4-core box (load ~2.4, a bakeoff alongside), rc=0.
 tester 2092-settle        "bash '$T/i2092_check.sh'"
+# turnaus#2096: the board sends why each camera failed to calibrate and how its start went.
+# Pure half: the census of every recordCameraFault call in geometry_calibration.cpp (six, each
+# mapped to an approved reason), board_look's sentences, first-wins and rescue, the exact beat
+# bytes and the ULID, twice (once under OD_LOOK=frame), plus six mutated scratch copies each
+# predicted red (testers/i2096_mutations.py). Wire half: build/opendartboard against the stub,
+# four starts -- NOT_ATTEMPTED, MEASURED, REUSED and one answering a recalibration request.
+tester 2096-start         "bash '$T/i2096_check.sh'"
 
 # ---- which of them this run is about ---------------------------------------------------
 WANTED=("$@")

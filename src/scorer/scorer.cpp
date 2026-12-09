@@ -18,6 +18,7 @@
 #include "utils/signals.hpp"
 #include "utils/geometry_fault.hpp"
 #include "utils/camera_settle.hpp"
+#include "utils/start_report.hpp"
 #include <fstream>
 #include "detector/geometry/detection/motion_processing.hpp"
 #include <random>
@@ -372,6 +373,7 @@ Scorer::Scorer(const string &model, int w, int h, int fps, const vector<string> 
                   "--clear-geometry-fault.");
         board_sight::recordFault(moved_before);
         board_sight::faulted() = true;
+        start_report::calibrationNotAttempted(); // turnaus#2096
         return;
     }
 
@@ -392,6 +394,7 @@ Scorer::Scorer(const string &model, int w, int h, int fps, const vector<string> 
         }
         board_sight::recordFault("the cameras did not open (tried: " + tried + ")");
         board_sight::faulted() = true;
+        start_report::calibrationNotAttempted(); // turnaus#2096
         return;
     }
     board_sight::camerasOpen() = true;
@@ -410,6 +413,7 @@ Scorer::Scorer(const string &model, int w, int h, int fps, const vector<string> 
     // part of calibrating, not something that happens to a calibrated board: nothing may
     // reach for this once the geometry is sealed, and `lookAgainAtRefusedCameras` refuses
     // to run if anything tries (ADR-0080 §2).
+    start_report::calibrationBegins();    // turnaus#2096: calibrationMs counts the wait too
     waitForTheCamerasToSettle(*capture); // turnaus#2092
     log_info("Capturing frames for calibration...");
     detector->offerFurtherLooks([this]
@@ -417,7 +421,9 @@ Scorer::Scorer(const string &model, int w, int h, int fps, const vector<string> 
     vector<camera::Frame> calibration_frames = capture->readAveraged(30);
 
     // Initialize detector
-    if (!detector->initialize(calibration_frames, capture->nominalFps()))
+    const bool initialized = detector->initialize(calibration_frames, capture->nominalFps());
+    start_report::calibrationFinished(); // turnaus#2096: the detector said what kind and who failed
+    if (!initialized)
     {
         log_error("Failed to initialize detector.");
         // #892: calibration is the second half of being able to see. A detector that
