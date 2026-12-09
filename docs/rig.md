@@ -2230,6 +2230,56 @@ next touches it or 30 s pass.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | *not yet run* | | | | | | | |
 
+## The club board's 403, and a launcher that only a package moves (turnaus#2097)
+
+**What the board said, 2026-12-09.** At 02:23:51 and again at 14:06:20, three lines in the same
+second each time: the stable channel publishes 0.1.22, "The release could not be fetched: HTTP
+403.", and the board starts 0.1.19. curl on the same Pi fetched the same url at 14:27.
+
+**The download code is not the cause -- measured.** `fetchArtefactOverHttp()` and the
+transport under it are byte-identical from v0.1.14 to v0.1.22 (only #1912's `Session`, which the
+fetch does not use, was added). Built from v0.1.19's `src/` with OpenSSL and run on the gate PC
+against the real `.../v0.1.22/opendartboard-0.1.22-linux-arm64.tar.gz`: **200, 2,515,151 bytes**.
+Hop by hop: github.com is asked with `Host: github.com`, `User-Agent: cpp-httplib/0.14.3`,
+`Accept: */*`, `Connection: close` and answers 302 to `release-assets.githubusercontent.com`
+with an Azure SAS query (`sp`, `sv`, `se`, `rscd=attachment%3B+filename%3D...`, `sig`, `jwt`,
+...); the asset host is asked with `Host: release-assets.githubusercontent.com` and answers 206
+to a probe range (`Server: Windows-Azure-Blob/1.0`). Two suspicions are closed by it:
+
+- *httplib carries `Host: github.com` across the redirect.* It does not: httplib 0.14.3
+  restores the request it saved before `write_request()` added Host (`handle_request`,
+  `req = req_save`). Sent on purpose, a carried Host draws **500** "Fastly error: unknown
+  domain: github.com" -- not a 403.
+- *httplib re-encodes the signed query.* It does write rscd's literal `+` as `%2B`; the asset
+  host accepts that (206 with curl, 200 through the launcher's transport).
+
+`testers/i2097_check.sh` pins this: a redirect of that shape to another host, whose stub refuses
+a foreign Host and a changed query, is fetched whole by the launcher's own code.
+
+**The board's launcher is older than 0.1.19 -- read from its journal.** A 0.1.19-or-later launcher
+(#1900) says what the clock was before a fetch, and after a 403 says "trying again, 2 of 3, in 5
+seconds" and waits 5 + 15 s; the board said neither, and its three lines share one second. That
+is a launcher without #1900: the Pi 5 was on launcher **0.1.15** at #1900's measurement. On a Pi
+the launcher is the `.deb`'s `/usr/local/bin/opendartboard-launcher`, and the channel installs
+the **detector** only (ADR-0077 §1, `release.yml`: "a new launcher is fetched by hand"). So a
+board that took 0.1.16..0.1.19 over the wire still runs the deb's launcher, and #1900's retry
+and clock wait -- written for a 403 at a start on this same board -- have never reached it.
+
+**Not explained: why GitHub answers that launcher 403.** It was not reproduced here. What
+differs between the board and curl on the board is the User-Agent (`cpp-httplib/0.14.3`), the
+TLS stack and the moment (each refusal was the first request after a start). The next look at
+the board should read `dpkg-query -W opendartboard` (the launcher's version) and whether a later
+`OD_UPDATE_NOW` restart (#1900, above) still reads 403.
+
+**The one-off step for a Pi on a launcher older than 0.1.19.** Not run by #2097. Install the
+current release's `.deb` by hand; it brings the 0.1.22 detector AND a launcher with #1900's
+retry and clock wait, and its `postinst` clears `/var/lib/opendartboard/opendartboard` and
+`update/` so the deb's detector runs ("Installed once by hand", above):
+
+    cd /tmp && curl -fLO https://github.com/Apaiko-Oy/OpenDartboard/releases/download/v0.1.22/opendartboard_0.1.22-1_arm64.deb
+    sudo apt install ./opendartboard_0.1.22-1_arm64.deb
+    dpkg-query -W opendartboard && systemctl status opendartboard
+
 ## A Raspberry Pi pairs over TLS, and which builds can (turnaus#1798)
 
 **Which builds can pair.** Pairing (`--pair`, `--pair-contest`) and every push go to an
