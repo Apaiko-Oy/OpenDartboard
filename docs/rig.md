@@ -4438,3 +4438,91 @@ the rest of `run_all.sh` (171 testers), any Windows build (`logging::heldLines` 
   afternoon start (the averaged frame and a few looks per camera, in colour), and a short
   recording with darts.
 
+
+## A board waits for its cameras to settle before it calibrates (turnaus#2092), `OD_SETTLE_MS`, default
+
+**What the club's log shows.** `harrows-20261117/board.log` holds three starts. On two of
+them (18:25:33 and 21:09:41) all three cameras were refused on the averaged frame and every
+camera but one passed on #1445's first further look:
+
+| start | camera 1 | camera 2 | camera 3 | first look |
+|---|---|---|---|---|
+| 18:25:33 | doubles ring not fitted, 44 of 120 rays | ring within 0 px of the frame edge | 72.1% of the whole picture keys red or green | 1, 2, 3 all pass (R 0.93, 0.96, 0.83) |
+| 21:09:41 | doubles ring not fitted, 33 of 120 rays | ring within 0 px of the frame edge | 75.5% of the whole picture keys red or green | 2 and 3 pass (R 0.91, 0.87); camera 1 refused on all 31, #2003's fault |
+
+The averaged picture is `readAveraged(30)`, and it started the instant the third camera
+opened: `Camera/video 3 initialized successfully` and `Capturing frames for calibration...`
+carry the same millisecond. Its first frame arrived about 0.4 s after that (`CAPANCHOR`) and
+the thirtieth about 2.2 s after (`Performing immediate calibration`). A camera's whole
+picture keying as board colour is a colour cast over everything, which is what an automatic
+white balance that has not converged looks like. **That is the likeliest reading and it is
+not measured**: no start kept its frames. Nothing in the code points elsewhere -- there is
+no retry loop in front of the average; #1445's looks are the retry, and on these two starts
+they rescued five of the six refused cameras on their first look.
+
+**The wait.** Between the cameras opening and `readAveraged(30)`, `scorer.cpp` reads frames
+and watches each camera's mean blue, green and red (`src/utils/camera_settle.hpp`). A camera
+has settled when, over its last 15 frames, each of the three means stayed within 3 levels of
+255. Brightness is all three moving together and white balance is one moving against the
+others, so one test covers both. The wait ends when every camera has settled or when
+`OD_SETTLE_MS` (default **10000**) has passed. One line per camera:
+
+    SETTLE: camera 1 settled after 1834 ms and 56 frames -- the mean blue, green and red of its picture each stayed within 3.0 of 255 over its last 15 frames, ...
+    SETTLE: camera 2 hit the 10000 ms limit (OD_SETTLE_MS) after 10012 ms and 300 frames still changing -- over its last 15 frames one colour's mean moved by 7.4 of 255 ...
+
+The 15 frames and the 3 levels are chosen, not measured on the rig. A camera that never
+reads as steady -- a lamp beating against the frame rate, say -- costs the limit and is then
+calibrated on as it is, which is the board before this change.
+
+**No wait at all**, each said in its own `SETTLE:` line:
+
+- `--reuse-calibration` with a cache file on disk. The start scores on what the last start
+  measured. With the flag and no cache the board calibrates, so it waits.
+- Any source that is a video file (`CaptureSource::isFile`). A recording has no exposure to
+  settle, and reading it ahead would move the calibration window every replay is measured on
+  (#1551). So no fixture, tester or bakeoff run waits, and none of their numbers can move.
+- `OD_SETTLE_MS=0`, the board before this change. A value that is not a whole number of
+  milliseconds is refused at WARN and the default stands.
+
+`testers/i2092_check.sh` (`2092-settle`) holds the rule on synthetic pictures and a 33 ms
+synthetic clock, with six mutations each red as predicted (no wait: 11 FAILs; band ignored:
+6; colour blind: 1; limit ignored: 6; `--reuse-calibration` waits: 1; a dark camera spins: 1).
+**Measured 2026-12-09 (1555-bakeoff, OD_WINDOW_UNIT=cycles):** a810322 82/86 r18+r22 and
+143..149/158 pooled; this branch (#2092 and #2096 together) the same, and the 2,329 SCORE,
+refusal, LOOK AGAIN, CAMERAS and GEOMETRY SEALED lines of the seven replays differ in nothing
+but `Processing: N ms`, with all seven census files identical. Every replay logs
+`SETTLE: not waiting ... a video file`. What it cannot show is that waiting fixes the club's starts. The next start's `SETTLE:` lines
+are the first measurement: how long the rig's cameras take to settle, and whether the
+averaged frame then passes.
+
+## Why each camera failed, on the heartbeat (turnaus#2096)
+
+Every beat now says how this start went: `start` (a ULID per run), `startRequest`,
+`calibration`, and once calibration has finished `calibrationMs` and `calibrationFailures`.
+`docs/api.md` has the body. The log says the same once per start:
+
+    START 01JEX3T0Q8Z5K2V7N4M6B1C9D0 (turnaus#2096)
+    CALIBRATION MEASURED: failed: camera 3 WIRES_UNCERTAIN -- the reason is the first refusal each camera recorded (turnaus#2096)
+
+Each refusal in `geometry_calibration.cpp` records one sentence per camera
+(`board_sight::recordCameraFault`, first wins), and
+`src/detector/geometry/calibration/calibration_reason.hpp` reads the reason from that
+sentence's opening words. The refusal paths are untouched:
+
+| refusal recorded | reason |
+|---|---|
+| a camera that gave no frame (blank slot, `NoFrame`, or no frame on a cached start) | `NO_PICTURE` |
+| `did not calibrate: there is no board in this frame` | `NO_BOARD` |
+| `did not calibrate: it is not looking at the dartboard: N% of its whole picture...` (flood; `OD_LOOK=frame`'s single test) | `NO_BOARD` |
+| `is not looking at the dartboard: N% of the circle its own board spans` (ring fitted, filled blob) | `NO_BOARD` |
+| `... is not looking at a WHOLE dartboard` | `BOARD_CUT_OFF` |
+| `did not calibrate: the bull could not be found` | `BULL_NOT_FOUND` |
+| `did not calibrate: the doubles ring could not be fitted` (and board_look's `no doubles ring could be traced`) | `RING_NOT_FOUND` |
+| `did not calibrate: the wire stage found N wire boundaries where a board has 20` / `N of the 20` | `WIRES_MISCOUNTED` |
+| `did not calibrate: the wire stage could not place a board plane it trusts` | `WIRES_UNCERTAIN` |
+| anything else, including a camera refused with nothing recorded (a cached slot that was refused at an earlier start) | `OTHER` |
+
+On the club's log of 2026-11-17 the six averaged-frame refusals would read `RING_NOT_FOUND`,
+`BOARD_CUT_OFF` and `NO_BOARD` per start -- and none of them would be sent, because each of
+those cameras but the 21:09 camera 1 was then sealed by a further look. That camera would go
+out as `RING_NOT_FOUND`, its first refusal, not the `WIRES_UNCERTAIN` its looks said.
