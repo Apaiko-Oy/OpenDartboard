@@ -1229,6 +1229,11 @@ tester 1796-pi-launcher   "bash '$T/i1796_check.sh'"
 # build/_deps. MEASURED 2026-10-20 on the 4-core box at load 4-6: 115-144 s wall, rc=0 --
 # 20 s of it the one scenario that waits on the real clock.
 tester 1900-retry         "bash '$T/i1900_check.sh'"
+# turnaus#2097: the launcher's own fetch follows a redirect of GitHub's current shape (a
+# signed Azure query on release-assets) to ANOTHER host, whose server refuses a foreign Host
+# and a changed query, and gets the bytes whole; the mutation (redirects not followed) inside
+# the harness. --network none, no detector binary; needs build/_deps.
+tester 2097-github-redirect "bash '$T/i2097_check.sh'"
 tester 1334-networkless   "bash '$T/i1334_run.sh'"
 # #1383: a blind board given a cycle budget ends, and a blind board says so where a
 # supervisor can read it. Six detector runs on #892's blind fixture and the shipped
