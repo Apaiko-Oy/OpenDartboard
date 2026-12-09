@@ -154,6 +154,13 @@ the top of the frame (to 30 and 40). The Harrows' red is a salmon (hue 4..8, sat
 124..142 where the ring was sampled) and keys; its green keys. What did not hold on it is the floor: see
 "A board whose black beds key red" below.
 
+**A camera that key refuses is tried once more without colour (turnaus#2093, the default).**
+The black-and-white fit (`grey_fit.hpp`) assumes only that the board has light and dark beds
+alternating every 18 degrees, rings at a grey between them, and a dark surround. It is run on a
+camera's first refusal, and its calibration is used at a match of `OD_GREY_FIT_MIN` (0.80) or
+more. So a colour key that fails in the room's light no longer has to mean the camera is set aside:
+see "A camera the colour method refuses" below.
+
 ## Fixtures
 
 - `mocks/rig-20260918/` — evidence, with `GROUND-TRUTH.md` (21 throws, 2 misses).
