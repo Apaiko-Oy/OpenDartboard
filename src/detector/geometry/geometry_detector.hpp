@@ -1,7 +1,9 @@
 #pragma once
 
 #include <opencv2/opencv.hpp>
+#include <atomic>
 #include <functional>
+#include <thread>
 #include <vector>
 #include "../detector_interface.hpp"
 #include "calibration/geometry_calibration.hpp"
@@ -16,7 +18,8 @@ class GeometryDetector : public DetectorInterface
 {
 public:
     GeometryDetector(bool debug_mode, int target_width, int target_height, int target_fps);
-    virtual ~GeometryDetector() = default;
+    // turnaus#2094: stops the black-and-white check if it is still running, and waits for it.
+    virtual ~GeometryDetector();
 
     virtual bool initialize(const vector<camera::Frame> &calibration_frames, double capture_fps) override;
     virtual bool isInitialized() const override { return initialized; }
@@ -79,6 +82,15 @@ protected:
      */
     void lookAgainAtRefusedCameras();
 
+    /**
+     * turnaus#2094: each camera the colour method calibrated this start is fitted again by
+     * the black-and-white fit, on `colour_pictures`, on `grey_check_thread` at the lowest
+     * priority, and one GREY CHECK line says how far apart the two place the board. Called
+     * once, after the seal; it reads copies, so nothing it does reaches `calibrations`.
+     * Nothing under OD_GREY_CHECK=off, on a cached start or under OD_GREY_FIT=always.
+     */
+    void startGreyCheck();
+
     bool initialized;
     bool calibrated;
     bool debug_mode;
@@ -113,6 +125,13 @@ protected:
     // #1445's twelve -- or empty, and then the averaged calibration frames are the
     // background as they always were. See `lookAgainAtRefusedCameras`.
     vector<Mat> background_after_looks;
+
+    // turnaus#2094: the picture each camera was calibrated BY COLOUR from, in its slot -- the
+    // averaged frame, or the look it sealed -- and empty for a camera colour did not
+    // calibrate (refused, or rescued by the fit). What `startGreyCheck` fits.
+    vector<Mat> colour_pictures;
+    std::thread grey_check_thread;
+    std::atomic<bool> grey_check_stop{false};
 
     // #1339: each camera's board, in that camera's slot, as the motion stage wants it.
     // Derived from `calibrations` rather than stored beside it, so there is one answer

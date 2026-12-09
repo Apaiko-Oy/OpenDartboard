@@ -4692,3 +4692,103 @@ release, from the `in N s` of the line that says the fit was tried.
   nothing about a fitted camera.
 - The half-hidden board of the trial scored 0.60 with wrong rings, under the limit. Nothing
   between 0.60 and 0.84 has been seen, so the limit's margin on that side is one picture.
+
+## Every colour calibration checked with the black-and-white fit (turnaus#2094), `OD_GREY_CHECK`, default
+
+This collects the evidence #2095 needs. It changes nothing a board scores with.
+
+**What it does.** After a start seals its geometry, each camera the colour method calibrated
+is fitted again by the black-and-white fit (#2093) on the picture colour calibrated it from:
+the averaged frame, or the look the camera sealed (#1456). One line per camera says how far
+apart the two methods place the board:
+
+```
+GREY CHECK: camera 2, calibrated by colour, checked with the black-and-white fit on the same picture: bull 1.1 px apart (colour (626.0,292.0), fit (626.1,290.9)), doubles ring 6.7 px apart on average and 9.2 px at most (colour ..., fit ... px), match 0.967 against a limit of 0.800, in 27.5 s; the board scores with the colour calibration (turnaus#2094) [OD_GREY_CHECK=off]
+```
+
+The colour bull is the one the board plane is built through (`planeBullOf`). The doubles ring
+is the outside of the doubles: the fit's ring is its map's image of the 170 mm circle at 72
+points around the board, and each point is measured to the nearest point of the colour
+method's stored `outerDoubleEllipse`. The line gives the mean and the largest of the 72.
+
+**Where it runs, and why there.** On a thread of its own (`GeometryDetector::startGreyCheck`),
+started at the end of `initialize`, after `GEOMETRY SEALED`. One camera at a time. The thread
+lowers its own priority to nice 19 on Linux, or `THREAD_PRIORITY_IDLE` on Windows
+(`src/utils/background_priority.hpp`). So start-up takes exactly as long as before, and the
+READY beat is not delayed. Scoring never waits for the check. The thread is given copies of
+the pictures, the bulls and the rings, so it cannot reach `calibrations`. A board that stops
+first (the cycle budget, a signal, 06:00, a recalibration request) raises a stop flag in
+`~GeometryDetector`. The fit reads the flag inside its bull vote and inside each Nelder-Mead
+run, and the thread is joined. The log then names the cameras left unchecked:
+
+```
+GREY CHECK: the board stopped before camera(s) 2, 3 were checked; nothing is said about them (turnaus#2094)
+```
+
+It does not run on a cached start (`--reuse-calibration` looks at no board), under
+`OD_GREY_FIT=always` (no camera is calibrated by colour), or on a camera the fit rescued
+(#2093; that camera already has its fit line).
+
+| setting | values |
+|---|---|
+| `OD_GREY_CHECK` | unset / `on`: the check. `off`: no check and no GREY CHECK line, the detector before #2094 |
+
+**Measured** (`testers/run_all.sh 2094-greycheck`, 2026-12-09, the 4-core box at load 1-2,
+`--cpus=2`, the dev build):
+
+| | with the check | `OD_GREY_CHECK=off` |
+|---|---|---|
+| rig-20260918, the whole clip, wall | 47.1, 48.8 s | 46.6, 45.1 s |
+| the same, median `Processing` of the SCORE lines | 57 ms | 56 ms |
+| the same, SCORE lines | 26 | 26, identical byte for byte |
+| a start that stops after one cycle, wall | 9.1 s | 10.3 s |
+
+The fit took **27.5..29.6 s per camera**, so about 85 s for the three. It took the same time
+while the replay loop ran flat out beside it (29.2..31.2 s for camera 1) as while the board
+was idle, so on two cores the check and the loop do not compete. A start that stops straight
+after its seal is no longer than under the pin: before the stop was read inside the fit's bull
+vote it was 2-5 s longer (12.3..14.1 s against 9.2..10.7 s), all of it the wait for the vote
+to end. Start-up itself is not touched: everything the check does happens after `GEOMETRY
+SEALED`.
+
+The three cameras on rig-20260918: bulls 0.7, 1.1 and 2.5 px apart, doubles rings 9.0, 6.7
+and 8.9 px apart on average (12.0, 9.2, 12.8 at most), matches 0.965..0.967. The fit's
+doubles ring is the smaller one on all three (camera 1: 379x611 against colour's 396x632).
+That is the size difference #2093 measured on Harrows camera 1, now on a second board.
+
+**The Raspberry Pi, scaled and not measured.** The detector is built with no
+`CMAKE_BUILD_TYPE`, so with no optimisation. That is true of `make build` in `release.yml`
+and of `run_all.sh`'s build alike, and the 27.5..29.6 s above is that build. #2093's estimate
+of 50-80 s per camera started from 13.3 s measured at `-O2`, so it is for a build the board
+does not run. Taking the same rough 4-6x for a Pi 4 against this PC, the check should take
+**about 2-3 minutes per camera, and 6-9 minutes for a three-camera board**, on one core at
+nice 19 after READY. The real figure is the `in N s` of each GREY CHECK line on a board's
+log. A board restarted inside that window (06:00, a recalibration) leaves the remaining cameras
+unchecked and says so.
+
+**Red without the check.** The same tester on this tree with the call to `startGreyCheck()`
+commented out, rebuilt, is red (rc=1). The control half stays green:
+
+```
+FAIL started the check named '' (0 start line(s)); the seal scores with '1 2 3'
+FAIL checked camera 1: 0 line(s); colour bull '' against sealed '671.0,309.0', bull none px, ring none px, match none
+FAIL checked camera 2: 0 line(s); ...
+FAIL checked camera 3: 0 line(s); ...
+OK   off OD_GREY_CHECK=off says nothing about a check, on the whole clip and on one cycle
+OK   unchanged the check, off and held runs seal the same geometry
+OK   unchanged both runs publish the same 26 SCORE lines
+FAIL stopped: stop line absent, rc 0, -0.2 s longer than under the pin
+I2094 FAIL (5)
+```
+
+**How the tester keeps a board up long enough.** A replay of rig-20260918 ends about 45 s
+after its seal. Under `OD_REALTIME_REPLAY=on` it is no longer, and either way only camera 1
+is checked before the board stops. So the run that holds all three lines (`held`) unplugs
+every camera from read 40, after the calibration's 30, for 150 s. It uses #899's
+`OD_BLIND_AFTER` and `OD_BLIND_FOR_MS`. It seals the same geometry as the plain run.
+
+**Not done, not known.**
+- Club nights. This is what they are for.
+- Whether nice 19 is enough on a Pi 4 that is already short of time per cycle. The thread
+  takes one core of four, and OpenCV's own worker threads (the fit's three blurs and its
+  Sobel) run at normal priority for the milliseconds they take.

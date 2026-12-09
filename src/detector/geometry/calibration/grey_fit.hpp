@@ -2,6 +2,7 @@
 
 #include <opencv2/opencv.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -101,6 +102,7 @@ namespace grey_fit
         double h[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // cx cy a b c d p q
         double seconds = 0.0;
         int bullPoints = 0;   // how many meeting points the fit started from
+        bool stopped = false; // turnaus#2094: `stop` was raised before the fit finished; match is -1
     };
 
     /** image = c + A u / (1 + p.u), u in units of the doubles ring's outside. */
@@ -220,8 +222,13 @@ namespace grey_fit
             return sum / 5;
         }
 
-        /** Nelder-Mead over the eight numbers, maximising the match; `best` is moved to the best vertex. */
-        inline double simplex(const cv::Mat &g, P &best, double step, int iterations)
+        /**
+         * Nelder-Mead over the eight numbers, maximising the match; `best` is moved to the best
+         * vertex. turnaus#2094: a raised `stop` ends it at the next iteration; the caller then
+         * throws the answer away.
+         */
+        inline double simplex(const cv::Mat &g, P &best, double step, int iterations,
+                              const std::atomic<bool> *stop = nullptr)
         {
             const int N = 8;
             const double size = 0.5 * (std::hypot(best[2], best[4]) + std::hypot(best[3], best[5]));
@@ -236,6 +243,10 @@ namespace grey_fit
             auto less = [](const std::pair<double, P> &a, const std::pair<double, P> &b) { return a.first < b.first; };
             for (int it = 0; it < iterations; it++)
             {
+                if (stop != nullptr && stop->load(std::memory_order_relaxed))
+                {
+                    break;
+                }
                 std::sort(s.begin(), s.end(), less);
                 if (s[N].first - s[0].first < 1e-7)
                 {
@@ -302,7 +313,8 @@ namespace grey_fit
          * within 4 px of that centre, binned by the direction it lies in, each of 40 bins
          * capped so one long edge cannot outvote a star. 30..300 px from the centre.
          */
-        inline std::vector<cv::Point2d> meetingPoints(const cv::Mat &grey, int want)
+        inline std::vector<cv::Point2d> meetingPoints(const cv::Mat &grey, int want,
+                                                      const std::atomic<bool> *stop = nullptr)
         {
             cv::Mat soft, dx, dy;
             cv::GaussianBlur(grey, soft, cv::Size(0, 0), 1.5);
@@ -334,6 +346,10 @@ namespace grey_fit
             std::vector<std::pair<double, cv::Point2d>> all;
             for (int cy = marginY; cy < grey.rows - marginY; cy += 8)
             {
+                if (stop != nullptr && stop->load(std::memory_order_relaxed))
+                {
+                    return {}; // turnaus#2094: the caller sees the stop and says so
+                }
                 for (int cx = marginX; cx < grey.cols - marginX; cx += 8)
                 {
                     float bins[40] = {0};
@@ -384,9 +400,16 @@ namespace grey_fit
         }
     }
 
-    /** Find the board in `frame` (BGR or grey). `ran` is false only for an empty picture. */
-    inline Fit fitBoard(const cv::Mat &frame)
+    /**
+     * Find the board in `frame` (BGR or grey). `ran` is false only for an empty picture.
+     *
+     * turnaus#2094: `stop`, where given, is read between the Nelder-Mead runs, so a board
+     * that stops while its background check is fitting is not held for the rest of the fit.
+     * A raised stop gives `stopped` and no match. Given nothing, the fit is #2093's exactly.
+     */
+    inline Fit fitBoard(const cv::Mat &frame, const std::atomic<bool> *stop = nullptr)
     {
+        auto stopping = [stop] { return stop != nullptr && stop->load(); };
         using namespace detail;
         Fit out;
         if (frame.empty())
@@ -411,7 +434,12 @@ namespace grey_fit
         cv::GaussianBlur(g, fine, cv::Size(0, 0), 1);
 
         std::vector<std::pair<double, P>> found;
-        const std::vector<cv::Point2d> bulls = meetingPoints(g, 3);
+        const std::vector<cv::Point2d> bulls = meetingPoints(g, 3, stop);
+        if (stopping())
+        {
+            out.stopped = true;
+            return out;
+        }
         out.bullPoints = (int)bulls.size();
         for (const cv::Point2d &c : bulls)
         {
@@ -424,9 +452,14 @@ namespace grey_fit
                         for (int k = 0; k < 6; k++)
                         {
                             const double t = k * 6 * CV_PI / 180;
+                            if (stopping())
+                            {
+                                out.stopped = true;
+                                return out;
+                            }
                             P h = {c.x, c.y, a * std::cos(t), -a * std::sin(t), a * f * std::sin(t), a * f * std::cos(t),
                                    q * std::sin(t), q * std::cos(t)};
-                            const double s = simplex(wide, h, 0.12, 120);
+                            const double s = simplex(wide, h, 0.12, 120, stop);
                             found.push_back({s, h});
                         }
                     }
@@ -439,11 +472,21 @@ namespace grey_fit
         P h(8, 0.0);
         for (size_t i = 0; i < found.size() && i < 8; i++)
         {
+            if (stopping())
+            {
+                out.stopped = true;
+                return out;
+            }
             P p = found[i].second;
-            simplex(wide, p, 0.06, 400);
-            simplex(mid, p, 0.03, 500);
-            simplex(fine, p, 0.01, 500);
-            const double s = simplex(fine, p, 0.01, 500);
+            simplex(wide, p, 0.06, 400, stop);
+            simplex(mid, p, 0.03, 500, stop);
+            simplex(fine, p, 0.01, 500, stop);
+            const double s = simplex(fine, p, 0.01, 500, stop);
+            if (stopping())
+            {
+                out.stopped = true;
+                return out;
+            }
             if (s > best)
             {
                 best = s;

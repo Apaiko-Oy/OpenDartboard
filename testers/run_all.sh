@@ -524,6 +524,14 @@ tester 2003-harrows       "bash '$T/i2003_run.sh'"
 # no-board pictures stay refused with the fit's match said. Compiles the calibration sources
 # directly, like 2003-harrows; no detector binary, so OD_SKIP_BUILD changes nothing.
 tester 2093-greyfit       "bash '$T/i2093_run.sh'"
+# turnaus#2094: every camera the colour method calibrates is fitted again by the
+# black-and-white fit after the seal, on a thread at the lowest priority, and a GREY CHECK
+# line says how far apart the two place the bull and the doubles ring and what the fit
+# matched. build/opendartboard on rig-20260918: the whole clip with the check and under
+# OD_GREY_CHECK=off (the control: same seal, same SCORE lines, no GREY CHECK line), and a
+# one-cycle start that stops while the check is fitting (says which cameras went unchecked,
+# exits 0, no more than 15 s later than the pin). MEASURED: see docs/rig.md, turnaus#2094.
+tester 2094-greycheck     "bash '$T/i2094_run.sh'"
 
 # #1467: the wire stage fits a twenty-fold model instead of counting to twenty. Six
 # sections, the last of which plants a board plane built with no bull in it -- #1466's
