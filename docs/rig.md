@@ -4517,7 +4517,27 @@ replays (26, 26, 26, 28, 30, 46, 46) are identical too, with `Processing: N ms` 
 line names the black-and-white fit: every camera the fixtures refuse on the averaged frame
 seals a colour look, so the call is never reached.
 
-**On the stills** (`testers/i2093_run.sh`, `2093-greyfit`): RESULT_TESTER
+**On the stills** (`testers/i2093_run.sh`, `2093-greyfit`, PASS in 12m56s at load 5-10). There
+are nine stills: the club's three and the trial's six Winmau. Each is read as it is and under
+warm, very warm and colourless light, one binary, with `OD_GREY_FIT=off` and unset. As they
+are, all nine calibrate by colour, and the unset row is the pin's byte for byte, with no fit
+run. Under the three lights the colour method refuses **27 of 27**, and the fit rescues
+**27 of 27** at a match of 0.943..0.967. Each rescued camera is on colour's wedge 20 and within
+6 px of colour's bull on the same still; most are within 3 px. Harrows camera 2 is held to
+(646,228), where its best live looks put it (#2003 above). The fit reads (646,226) there, where
+colour's still reads (652,229). A picture with the board painted out matched 0.281 and 0.238,
+and a scrambled one 0.268 and 0.331; all four stay refused, and the log says what the fit matched.
+The trial's other six lights were not run through the integrated path. The trial reads
+0.943..0.968 on them.
+
+The same harness on this tree with the default turned to `off`
+(`testers/i2093_run.sh <copy>`, the fit taken out) is red, rc=1:
+
+```
+FAIL rescued harrows1 warm: sees=0 match=none bull (0,0) against colour's (698,298), wedge20=-1 against 7, geometryAccepted=0
+FAIL rescued 0 of 27
+FAIL noboard harrows1 noboard: sees=0, fit line absent, match none
+```
 
 **Time.** 8..14 s per camera on this PC in the trial (one process, -O2), 13.3 s in the check
 under `--cpus=1`, and 34..70 s inside the bakeoff's container at host load 5-10. The fit is
