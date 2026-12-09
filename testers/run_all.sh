@@ -1348,6 +1348,14 @@ tester 1904-capture       "bash '$T/i1904_run.sh'"
 # MEASURED 2026-10-27 on the 4-core box (load 3.8), rc=0: 154 s wall; 25 pure lines, four
 # mutations red as predicted, 43 board checks.
 tester 1929-recalibrate   "bash '$T/i1929_check.sh'"
+# turnaus#2092: a board waits for its cameras to settle (OD_SETTLE_MS, default 10000) before it
+# takes the picture it calibrates from. One compile of the tree on synthetic pictures and a
+# synthetic 33 ms clock (a steady camera settles on its first 15 frames, a camera ramping its
+# exposure or its white balance is waited for, the limit holds, a dark camera pauses, the
+# --reuse-calibration and video-file starts do not wait) plus six of a mutated scratch copy of
+# camera_settle.hpp, each predicted to turn named assertions red. Compiles only.
+# MEASURED 2026-12-09 on the 4-core box (load ~2.4, a bakeoff alongside), rc=0.
+tester 2092-settle        "bash '$T/i2092_check.sh'"
 
 # ---- which of them this run is about ---------------------------------------------------
 WANTED=("$@")

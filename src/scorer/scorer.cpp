@@ -17,6 +17,8 @@
 #include "utils/od_notify.hpp"
 #include "utils/signals.hpp"
 #include "utils/geometry_fault.hpp"
+#include "utils/camera_settle.hpp"
+#include <fstream>
 #include "detector/geometry/detection/motion_processing.hpp"
 #include <random>
 #include <opencv2/opencv.hpp>
@@ -29,6 +31,57 @@ using namespace cv;
 // ---- #899: the three numbers the sight-loss lifecycle is spelled with. ----
 namespace
 {
+    // turnaus#2092: wait for the cameras to stop adjusting before the picture calibration
+    // averages is taken. camera_settle.hpp holds the rule, the limit and why; this is the one
+    // place it meets the capture, the clock and the log. Nothing waits under
+    // --reuse-calibration with a cache to reuse, with any video file among the sources, or
+    // under OD_SETTLE_MS=0 -- each said once, in its own line.
+    void waitForTheCamerasToSettle(camera::CaptureSource &capture)
+    {
+        const camera_settle::Limit &limit = camera_settle::limit();
+        if (limit.refused)
+        {
+            log_warning("OD_SETTLE_MS=" + limit.text + " is not a whole number of milliseconds, so it is no "
+                        "limit at all: the default " + to_string(camera_settle::kDefaultLimitMs) +
+                        " ms stands (turnaus#2092)");
+        }
+        bool any_file = false;
+        for (size_t i = 0; i < capture.size(); i++)
+        {
+            any_file = any_file || capture.isFile(i);
+        }
+        const bool reusing = cache::geometry::calibrationMayBeReused() &&
+                             std::ifstream(cache::geometry::generateFilename()).good();
+        const string skip = camera_settle::whyNoWait(reusing, any_file, limit);
+        if (!skip.empty())
+        {
+            log_info(skip);
+            return;
+        }
+
+        log_info("SETTLE: waiting up to " + to_string(limit.ms) + " ms" +
+                 (limit.pinned ? string(" (OD_SETTLE_MS)") : string("")) + " for " + to_string(capture.size()) +
+                 " camera(s) to stop adjusting their exposure and white balance before calibrating (turnaus#2092)");
+        const auto began = chrono::steady_clock::now();
+        const vector<camera_settle::Outcome> outcomes = camera_settle::waitForCameras(
+            capture.size(),
+            [&capture]
+            { return camera::images(capture.read()); },
+            [began]
+            { return (long)chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - began).count(); },
+            limit.ms,
+            []
+            { this_thread::sleep_for(chrono::milliseconds(30)); });
+        for (size_t i = 0; i < outcomes.size(); i++)
+        {
+            const string line = camera_settle::sentence((int)i + 1, outcomes[i], limit.ms);
+            if (outcomes[i].settled)
+                log_info(line);
+            else
+                log_warning(line);
+        }
+    }
+
     // #1618: whether a dev replay's staggered DEBUG_SEEK_VIDEO seek is evened out once
     // calibration is done (CaptureSource::alignSeekedFiles). THE DEFAULT since #1631;
     // OD_SEEK_ALIGN=off is the pin that restores the staggered replay (the default before
@@ -357,6 +410,7 @@ Scorer::Scorer(const string &model, int w, int h, int fps, const vector<string> 
     // part of calibrating, not something that happens to a calibrated board: nothing may
     // reach for this once the geometry is sealed, and `lookAgainAtRefusedCameras` refuses
     // to run if anything tries (ADR-0080 §2).
+    waitForTheCamerasToSettle(*capture); // turnaus#2092
     log_info("Capturing frames for calibration...");
     detector->offerFurtherLooks([this]
                                 { return capture->read(); });
