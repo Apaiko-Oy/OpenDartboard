@@ -4792,3 +4792,31 @@ every camera from read 40, after the calibration's 30, for 150 s. It uses #899's
 - Whether nice 19 is enough on a Pi 4 that is already short of time per cycle. The thread
   takes one core of four, and OpenCV's own worker threads (the fit's three blurs and its
   Sobel) run at normal priority for the milliseconds they take.
+
+## The detector is built optimised (turnaus#2098)
+
+Until #2098 nothing named a `CMAKE_BUILD_TYPE` for the Linux build -- not `make build`
+(the Pi package in `release.yml`) and not `testers/run_all.sh` -- and with g++ an empty build
+type is no `-O` at all. `CMakeLists.txt` now makes a build that names no type `Release`
+(`-O3 -DNDEBUG` on g++), and every configure prints `opendartboard build type: ...` with the
+flags, so `build.log` and the release log say what was compiled. The Windows build was
+already `Release` through `scripts/build-windows.bat` and does not move. The 27.5..29.6 s per
+camera in #2094's section above, and the Pi estimate drawn from it, are the `-O0` build.
+
+Measured with `2094-greycheck` on this PC (container `--cpus=2`), rig-20260918, the same
+tree before and after:
+
+| | before (no build type) | after (Release) |
+|---|---|---|
+| black-and-white fit, cameras 1, 2, 3 | 30.1, 27.9, 27.9 s | 9.9, 9.1, 9.0 s |
+| median `Processing`, with the check / under the pin | 57 / 56 ms | 49 / 49 ms |
+| whole clip, wall, with the check / under the pin | 48.7 / 45.7 s | 46.2 / 44.9 s |
+
+The check's findings (bull and ring distances, matches) and the 26 SCORE lines are the same.
+`1555-bakeoff` is unchanged: 82/86 on r18+r22, 143..149/158 pooled. `2093-greyfit`,
+`1605-looks`, `1456-bestlook`, `1733-rescued`, `1929-recalibrate`, `2092-settle`,
+`2096-start` and `1372-cached` pass on the optimised build.
+
+**The Pi, scaled again.** The fit now takes about 9-10 s per camera here, close to the 13.3 s
+at `-O2` #2093 started from, so #2093's 50-80 s per camera on a Pi 4 is the estimate for the
+build the board will run after this, not #2094's 2-3 minutes. Still not measured on a Pi.
