@@ -313,7 +313,8 @@ namespace grey_fit
          * within 4 px of that centre, binned by the direction it lies in, each of 40 bins
          * capped so one long edge cannot outvote a star. 30..300 px from the centre.
          */
-        inline std::vector<cv::Point2d> meetingPoints(const cv::Mat &grey, int want)
+        inline std::vector<cv::Point2d> meetingPoints(const cv::Mat &grey, int want,
+                                                      const std::atomic<bool> *stop = nullptr)
         {
             cv::Mat soft, dx, dy;
             cv::GaussianBlur(grey, soft, cv::Size(0, 0), 1.5);
@@ -345,6 +346,10 @@ namespace grey_fit
             std::vector<std::pair<double, cv::Point2d>> all;
             for (int cy = marginY; cy < grey.rows - marginY; cy += 8)
             {
+                if (stop != nullptr && stop->load(std::memory_order_relaxed))
+                {
+                    return {}; // turnaus#2094: the caller sees the stop and says so
+                }
                 for (int cx = marginX; cx < grey.cols - marginX; cx += 8)
                 {
                     float bins[40] = {0};
@@ -429,7 +434,12 @@ namespace grey_fit
         cv::GaussianBlur(g, fine, cv::Size(0, 0), 1);
 
         std::vector<std::pair<double, P>> found;
-        const std::vector<cv::Point2d> bulls = meetingPoints(g, 3);
+        const std::vector<cv::Point2d> bulls = meetingPoints(g, 3, stop);
+        if (stopping())
+        {
+            out.stopped = true;
+            return out;
+        }
         out.bullPoints = (int)bulls.size();
         for (const cv::Point2d &c : bulls)
         {
