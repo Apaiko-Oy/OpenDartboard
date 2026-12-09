@@ -107,6 +107,10 @@ namespace calibration_reason
             return Reason::RingNotFound;
         if (startsWith(sentence, at, "the bull could not be found"))
             return Reason::BullNotFound;
+        // turnaus#2093's refusal under OD_GREY_FIT=always, where the fit is the camera's only
+        // method: its match against the board's black and white beds is under the limit.
+        if (startsWith(sentence, at, "the black-and-white fit"))
+            return Reason::NoBoard;
         if (startsWith(sentence, at, "there is no board in this frame"))
             return Reason::NoBoard;
         if (startsWith(sentence, at, "is not looking at a WHOLE dartboard"))

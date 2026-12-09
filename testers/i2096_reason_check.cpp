@@ -3,7 +3,7 @@
 // Each assertion's label is what i2096_check.sh's mutations predict red:
 //
 //   census:  every `recordCameraFault` call in geometry_calibration.cpp (the file is argv[1])
-//            -- there are exactly six -- records a sentence that maps to a reason other than
+//            -- there are exactly seven since turnaus#2093 -- records a sentence that maps to a reason other than
 //            OTHER; the two whose words are board_look's own are held by `look:`
 //   look:    board_look's refusal sentences, built from Evidence, in both shapes they are
 //            recorded in, map to their reason
@@ -139,10 +139,10 @@ static void census(const char *path)
         say(all, "census: site " + std::to_string(sites) + " \"" + words.substr(0, 80) + "...\" maps to " +
                      (each.empty() ? std::string("nothing") : each));
     }
-    say(sites == 6, "census: " + std::to_string(sites) + " recordCameraFault calls in geometry_calibration.cpp, "
-                    "and six are mapped -- a new refusal must be given a reason here");
-    say(looks == 2 && mapped == 4, "census: " + std::to_string(mapped) + " map by their own words and " +
-                                       std::to_string(looks) + " by board_look's (wanted 4 and 2)");
+    say(sites == 7, "census: " + std::to_string(sites) + " recordCameraFault calls in geometry_calibration.cpp, "
+                    "and seven are mapped -- a new refusal must be given a reason here");
+    say(looks == 2 && mapped == 5, "census: " + std::to_string(mapped) + " map by their own words and " +
+                                       std::to_string(looks) + " by board_look's (wanted 5 and 2)");
 }
 
 static board_look::Evidence frameOf()
@@ -219,6 +219,7 @@ int main(int argc, char **argv)
     // ---- map: each sentence as geometry_calibration.cpp writes it ----------------------
     expect("map:", "camera 1 did not calibrate: there is no board in this frame -- no red or green region", Reason::NoBoard);
     expect("map:", "camera 1 did not calibrate: the bull could not be found -- 0 candidates", Reason::BullNotFound);
+    expect("map:", "camera 1 did not calibrate: the black-and-white fit's match is 0.412", Reason::NoBoard);
     expect("map:", "camera 1 did not calibrate: the doubles ring could not be fitted -- 120 rays traced, 33 gave a boundary point", Reason::RingNotFound);
     expect("map:", "camera 1 did not calibrate: the wire stage could not place a board plane it trusts (coherence 0.000000)", Reason::WiresUncertain);
     expect("map:", "camera 1 did not calibrate: the wire stage found 22 wire boundaries where a board has 20", Reason::WiresMiscounted);
