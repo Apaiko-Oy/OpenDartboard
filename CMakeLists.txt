@@ -1,6 +1,23 @@
 cmake_minimum_required(VERSION 3.17)
 project(opendartboard LANGUAGES CXX)
 
+# turnaus#2098: a build nobody names a type for is an optimised one. Until #2098 nothing
+# here, in the Makefile's `make build` (the Pi package, release.yml) or in
+# testers/run_all.sh named one, and with g++ an empty CMAKE_BUILD_TYPE is no -O at all:
+# every Linux binary the board ran and every tester measured was -O0. Windows was already
+# Release (scripts/build-windows.bat says so on its Ninja generator). Release is what both
+# platforms now get unless a caller names another type; a multi-config generator chooses
+# per build and is left alone. FORCE, because a build/ configured before #2098 holds an
+# empty CMAKE_BUILD_TYPE in its cache and would otherwise keep it.
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+if(NOT CMAKE_CONFIGURATION_TYPES)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" OD_BUILD_TYPE_UPPER)
+    # Said in every configure, so a build log shows what it compiled with (turnaus#2098).
+    message(STATUS "opendartboard build type: ${CMAKE_BUILD_TYPE} (C++ flags: ${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${OD_BUILD_TYPE_UPPER}})")
+endif()
+
 # std::filesystem is used for directory creation; nothing set a standard before, so
 # g++ 10 on bullseye compiled this project as gnu++14.
 set(CMAKE_CXX_STANDARD 17)
