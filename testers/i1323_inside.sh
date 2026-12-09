@@ -203,7 +203,9 @@ for old, new in edits:
 open(p, 'w').write(s)
 PY
 mutate /run1323/m_drop.py
-run_rig /run1323/mutant/build/opendartboard mdrop
+# turnaus#2093: with the black-and-white backup on, a camera the colour method refuses is
+# fitted again and calibrates, so this control measures the colour method alone.
+( export OD_GREY_FIT=off; run_rig /run1323/mutant/build/opendartboard mdrop )
 grep -hE 'Initial calibration completed' /run1323/mdrop.txt | head -1
 if grep -q 'the bull could not be found' /run1323/mdrop.txt &&
    ! grep -q 'Initial calibration completed successfully on 3 of 3' /run1323/mdrop.txt; then
