@@ -70,7 +70,7 @@ T0=$(date +%s.%N)
 # turnaus#1904 added OD_EXPOSURE and OD_GAIN (manual exposure and gain at capture open; a file source ignores both).
 # turnaus#1994 added OD_FUSE (on / all: a camera's placed tip enters the geometric solve as a weak point constraint; unset is today's solve).
 # turnaus#1993 added OD_PLANE_DROP (on: a not-straight figure fitted again without the pixels another camera also has at that board place), its census OD_PLANE_CENSUS and OD_PLANE_TOL_MM.
-# turnaus#2093 added OD_GREY_FIT (off / always: the black-and-white fit as no backup, or as every camthe method) and OD_GREY_FIT_MIN (its limit).
+# turnaus#2093 added OD_GREY_FIT (off / always: the black-and-white fit as no backup, or as every camera's method) and OD_GREY_FIT_MIN (its limit).
 #
 # #1655: OD_MOTION_CLOCK selects the clock the motion timers (cooldown, spike window,
 # safety timeout) run on. This harness replays one frame per cycle as fast as the box
