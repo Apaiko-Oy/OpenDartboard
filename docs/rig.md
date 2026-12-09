@@ -154,6 +154,13 @@ the top of the frame (to 30 and 40). The Harrows' red is a salmon (hue 4..8, sat
 124..142 where the ring was sampled) and keys; its green keys. What did not hold on it is the floor: see
 "A board whose black beds key red" below.
 
+**A camera that key refuses is tried once more without colour (turnaus#2093, the default).**
+The black-and-white fit (`grey_fit.hpp`) assumes only that the board has light and dark beds
+alternating every 18 degrees, rings at a grey between them, and a dark surround. It is run on a
+camera's first refusal, and its calibration is used at a match of `OD_GREY_FIT_MIN` (0.80) or
+more. So a colour key that fails in the room's light no longer has to mean the camera is set aside:
+see "A camera the colour method refuses" below.
+
 ## Fixtures
 
 - `mocks/rig-20260918/` — evidence, with `GROUND-TRUTH.md` (21 throws, 2 misses).
@@ -4526,3 +4533,112 @@ On the club's log of 2026-11-17 the six averaged-frame refusals would read `RING
 `BOARD_CUT_OFF` and `NO_BOARD` per start -- and none of them would be sent, because each of
 those cameras but the 21:09 camera 1 was then sealed by a further look. That camera would go
 out as `RING_NOT_FOUND`, its first refusal, not the `WIRES_UNCERTAIN` its looks said.
+
+## A camera the colour method refuses (turnaus#2093): the black-and-white fit, `OD_GREY_FIT`, default
+
+**The finding.** The trial of 2026-12-09 (`~/opendartboard/grey-trial-20261209/`) made 81
+pictures from nine stills (the club's three Harrows start-up pictures and six Winmau rig frames)
+under nine simulated lights. The colour method placed the board on 30 of them, and on none of
+the nine in warm light. A fit that uses only the black and white beds placed it on all 81.
+
+**The change.** `grey_fit.hpp` is that fit. It finds the bull where the bed edges meet, then
+fits a plane map of the board's beds to the grey picture by Nelder-Mead. The score is a
+normalised correlation (1 = perfect), taken in five 72-degree sectors and averaged.
+`grey_rescue.hpp` writes from the map what the colour path writes: the six ring ellipses (the
+board's circles through the map), the bull to a fraction of a pixel, twenty wires (the
+template's bed edges given to `wire_model`'s own twenty-fold fit on the plane through the
+doubles ring), and the orientation. The orientation is `orientation_processing`'s own step,
+run on the fitted geometry. It reads the printed numbers off the frame and never reads the
+colour mask, so which bed is the 20 is decided the same way for both methods.
+
+**Where it runs.** Once per camera, at the final refusal: in `lookAgainAtRefusedCameras`,
+after the further looks are sealed, on each camera that every look refused, using its last
+look (`geometry_calibration::rescueWithGreyFit`). The camera is the fit's only when the match
+is at least `OD_GREY_FIT_MIN` (default 0.80). Otherwise the colour refusal stands, and one INFO
+line says the fit was tried and what it matched. A rescued camera leaves `still_refused`, so
+`faultAfterLooks` counts it as rescued, and its `cameraFaults` entry is erased. The CAMERAS
+line adds `calibrated by the black-and-white fit: <n>` only when some camera is. A camera the
+colour method or a look calibrates never reaches the call.
+
+It does **not** run on the averaged frame. With the fit forced there, rig-20260922's cameras
+were calibrated on the frame that holds visit 1's parked dart. No look was taken, the
+background was not re-taken (#1605), and that run read 3 darts undetected and a scoring
+phantom. It does not run under `OD_CALIBRATION_LOOKS=once`, on a source that offers no further
+look, in the camera probe (`board_cameras.hpp`), or in the geometry review.
+
+| setting | values |
+|---|---|
+| `OD_GREY_FIT` | unset / `on`: the backup above. `off`: no backup, the detector before #2093. `always`: the fit is every camera's method and colour is not read -- a measuring switch for the scoring check, not for a board |
+| `OD_GREY_FIT_MIN` | the limit, a match in (0, 1); default 0.80. Anything else is ignored |
+
+**The scoring check: the bakeoff with the fit forced** (`OD_GREY_FIT=always OD_SKIP_BUILD=1
+testers/run_all.sh 1555-bakeoff`, 2026-12-09, the tester's own PASS, 26m45s at load 5-10). It
+is set against main a810322's run on this box the same afternoon (`runs-wt-2092/1555/`,
+742 s):
+
+| | colour (main) | fit forced |
+|---|---|---|
+| POOLED-r18+r22 | 82/86 | **79/86** |
+| POOLED, six runs | 143..149/158 | **135..139/158** |
+| rig-20260918, two runs | 38/40 | 40/40 |
+| rig-20260918, the `OD_SCORE_PATH=vote` pin | 17/20 | 16/20 |
+| rig-20260922, two runs | 44/46 | 39/46 (3 undetected, 1 scoring phantom) |
+| rig-20260929, two runs | 61..67/72 | 56..60/72 |
+
+Every camera of every run calibrated by the fit, at a match of 0.893..0.967. Each camera's
+orientation read the same wire for the 20 as the colour method did. rig-20260922 is not a
+clean comparison: the fit calibrated it on the averaged frame and skipped the looks and the
+background re-take that the colour run had (13 and 8 LOOK AGAIN lines). That is the failure
+described above, not the fit's geometry. rig-20260929 has no looks in either run, so its
+difference is the geometry, 5..7 darts. rig-20260918 is 2 better. **So the fit's geometry
+scores within the bakeoff's spread on r18, and worse on r29.** Measured on one camera-still:
+its doubles ring is 2.5% smaller in pixels than the colour trace's (354x593 against 363x608
+on Harrows camera 1). After the colour path's de-bias (0.985 against the fit's 0.998), the
+two differ by about 1.2%, which is about 2 mm at the doubles. Which of them is right is not
+known.
+
+**The rig fixtures at the default** (`OD_SKIP_BUILD=1 testers/run_all.sh 1555-bakeoff`,
+OD_GREY_FIT unset, 2026-12-09, this branch's binary at 141e432, PASS in 12m35s) are main's:
+POOLED-r18+r22 82/86, POOLED 143..149/158. The 646 `I1555 ACCURACY`, `I1555 POOLED`, `I1536`
+and `I1657` lines of `out.txt` are identical to main's run. The `SCORE:` lines of all seven
+replays (26, 26, 26, 28, 30, 46, 46) are identical too, with `Processing: N ms` stripped. No
+line names the black-and-white fit: every camera the fixtures refuse on the averaged frame
+seals a colour look, so the call is never reached.
+
+**On the stills** (`testers/i2093_run.sh`, `2093-greyfit`, PASS in 12m56s at load 5-10). There
+are nine stills: the club's three and the trial's six Winmau. Each is read as it is and under
+warm, very warm and colourless light, one binary, with `OD_GREY_FIT=off` and unset. As they
+are, all nine calibrate by colour, and the unset row is the pin's byte for byte, with no fit
+run. Under the three lights the colour method refuses **27 of 27**, and the fit rescues
+**27 of 27** at a match of 0.943..0.967. Each rescued camera is on colour's wedge 20 and within
+6 px of colour's bull on the same still; most are within 3 px. Harrows camera 2 is held to
+(646,228), where its best live looks put it (#2003 above). The fit reads (646,226) there, where
+colour's still reads (652,229). A picture with the board painted out matched 0.281 and 0.238,
+and a scrambled one 0.268 and 0.331; all four stay refused, and the log says what the fit matched.
+The trial's other six lights were not run through the integrated path. The trial reads
+0.943..0.968 on them.
+
+The same harness on this tree with the default turned to `off`
+(`testers/i2093_run.sh <copy>`, the fit taken out) is red, rc=1:
+
+```
+FAIL rescued harrows1 warm: sees=0 match=none bull (0,0) against colour's (698,298), wedge20=-1 against 7, geometryAccepted=0
+FAIL rescued 0 of 27
+FAIL noboard harrows1 noboard: sees=0, fit line absent, match none
+```
+
+**Time.** 8..14 s per camera on this PC in the trial (one process, -O2), 13.3 s in the check
+under `--cpus=1`, and 34..70 s inside the bakeoff's container at host load 5-10. The fit is
+single-threaded scalar float code: about 320 Nelder-Mead runs over about 5,700 samples each,
+plus a vote over every edge pixel for about 9,600 bull candidates. A Raspberry Pi 4 runs that
+kind of code roughly 4-6 times slower than this PC, so the **estimate is 50-80 s per refused
+camera** on an idle Pi. That is not measured. Read the real figure from a board's log after
+release, from the `in N s` of the line that says the fit was tried.
+
+**Not done, not known.**
+- The fit's geometry on darts at the club. No dart footage of the Harrows exists.
+- Why r29 scores 5..7 darts worse with the fit. The rings come from the map and the board
+  model's held-out residuals are then near zero by construction, so `geometryAccepted` says
+  nothing about a fitted camera.
+- The half-hidden board of the trial scored 0.60 with wrong rings, under the limit. Nothing
+  between 0.60 and 0.84 has been seen, so the limit's margin on that side is one picture.

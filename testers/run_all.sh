@@ -516,6 +516,15 @@ slow 1500
 # one -O1 compile. No `slow`: well inside the default 1200.
 tester 2003-harrows       "bash '$T/i2003_run.sh'"
 
+# turnaus#2093: a camera the colour method refuses is tried with the black-and-white fit.
+# Nine stills (the club's Harrows three, the trial's six Winmau) as they are, under warm,
+# very warm and colourless light, and two with no board: asserted that the pin
+# (OD_GREY_FIT=off) refuses all 27 lit pairs, unset rescues all 27 by the fit on colour's
+# bull and wedge 20, the stills as they are read byte for byte as the pin reads them, and the
+# no-board pictures stay refused with the fit's match said. Compiles the calibration sources
+# directly, like 2003-harrows; no detector binary, so OD_SKIP_BUILD changes nothing.
+tester 2093-greyfit       "bash '$T/i2093_run.sh'"
+
 # #1467: the wire stage fits a twenty-fold model instead of counting to twenty. Six
 # sections, the last of which plants a board plane built with no bull in it -- #1466's
 # affine unprojection -- and asserts section 1 could not have passed on that tree. It
