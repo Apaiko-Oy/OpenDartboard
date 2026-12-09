@@ -27,7 +27,6 @@
 #include "ring_census.hpp"
 #include "grey_fit.hpp"    // turnaus#2093
 #include "grey_rescue.hpp" // turnaus#2093
-#include "calibration_reason.hpp" // turnaus#2093: a cut-off board is not the fit's to rescue
 
 using namespace cv;
 using namespace std;
@@ -491,25 +490,39 @@ namespace geometry_calibration
         return colour;
     }
 
+    /** turnaus#2093: how close the fitted doubles ring may come to a frame edge, in pixels. */
+    static const double kGreyRingMarginPx = 2.0;
+
+    /**
+     * turnaus#2093: why a fit that cleared the limit still cannot be a camera's calibration, or
+     * "" if it can. The ring's extent is the rotated ellipse's own, not its bounding box's.
+     */
+    static string greyFitUnseen(const DartboardCalibration &grey, const Size &frame)
+    {
+        const RotatedRect &ring = grey.ellipses.outerDoubleEllipse;
+        const double a = ring.size.width / 2.0, b = ring.size.height / 2.0;
+        const double t = ring.angle * CV_PI / 180.0;
+        const double halfX = std::sqrt(a * a * std::cos(t) * std::cos(t) + b * b * std::sin(t) * std::sin(t));
+        const double halfY = std::sqrt(a * a * std::sin(t) * std::sin(t) + b * b * std::cos(t) * std::cos(t));
+        const double room = std::min(std::min(ring.center.x - halfX, frame.width - 1 - (ring.center.x + halfX)),
+                                     std::min(ring.center.y - halfY, frame.height - 1 - (ring.center.y + halfY)));
+        if (room < kGreyRingMarginPx)
+        {
+            return "its doubles ring comes within " + fixed1(room) + " px of the frame's edge, under the " +
+                   fixed1(kGreyRingMarginPx) + " px a board wholly in shot leaves, so part of the board is outside "
+                   "this camera's picture";
+        }
+        if (grey.orientation.cameraPosition == orientation_processing::CameraPosition::UNKNOWN)
+        {
+            return "the board's numbers place no orientation (UNKNOWN), so no wire is known to bound the 20";
+        }
+        return "";
+    }
+
     bool rescueWithGreyFit(const Mat &frame, int cameraIdx, DartboardCalibration &calibration)
     {
         if (calibration.sees_board || frame.empty() || grey_fit::asked() != grey_fit::Mode::Backup)
         {
-            return false;
-        }
-
-        // A camera the colour method refused because part of the board is outside its picture
-        // stays refused, as BOARD_CUT_OFF: the fit places a whole board's map, and a camera
-        // that cannot see the whole board cannot score every bed (turnaus#2093; 1733-rescued's
-        // cut clip, where the fit matched 0.897 with no orientation). The reason read is the one
-        // the heartbeat sends (turnaus#2096).
-        const auto said = board_sight::cameraFaults().find(cameraIdx);
-        if (said != board_sight::cameraFaults().end() &&
-            calibration_reason::ofRefusal(said->second) == calibration_reason::Reason::BoardCutOff)
-        {
-            log_info("Camera " + log_string(cameraIdx + 1) + " is not tried with the black-and-white fit: the colour "
-                     "method refused it because part of the board is outside its picture, and the fit cannot make "
-                     "a camera see the whole board (turnaus#2093)");
             return false;
         }
 
@@ -523,6 +536,20 @@ namespace geometry_calibration
             log_info("Camera " + log_string(cameraIdx + 1) + " was tried with the black-and-white fit and stays "
                      "refused for the reason above (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
                      (grey.wires.isValid ? string("") : string("; its wires are not a board's twenty")));
+            return false;
+        }
+
+        // A fit is a whole board's map, so it is refused where the camera cannot see the whole
+        // board -- the fitted doubles ring leaves the frame, by its exact extent, closer than
+        // kGreyRingMarginPx to an edge -- or where the board's numbers place no orientation.
+        // 1733-rescued's cut clip is both: match 0.897, the ring past the right edge,
+        // orientation UNKNOWN. The camera keeps the colour method's refusal and its reason.
+        const string unseen = greyFitUnseen(grey, frame.size());
+        if (!unseen.empty())
+        {
+            log_info("Camera " + log_string(cameraIdx + 1) + " was tried with the black-and-white fit and stays "
+                     "refused for the reason above (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
+                     ", but " + unseen);
             return false;
         }
 
