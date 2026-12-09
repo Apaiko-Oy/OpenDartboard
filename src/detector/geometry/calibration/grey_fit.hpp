@@ -2,6 +2,7 @@
 
 #include <opencv2/opencv.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -101,6 +102,7 @@ namespace grey_fit
         double h[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // cx cy a b c d p q
         double seconds = 0.0;
         int bullPoints = 0;   // how many meeting points the fit started from
+        bool stopped = false; // turnaus#2094: `stop` was raised before the fit finished; match is -1
     };
 
     /** image = c + A u / (1 + p.u), u in units of the doubles ring's outside. */
@@ -384,9 +386,16 @@ namespace grey_fit
         }
     }
 
-    /** Find the board in `frame` (BGR or grey). `ran` is false only for an empty picture. */
-    inline Fit fitBoard(const cv::Mat &frame)
+    /**
+     * Find the board in `frame` (BGR or grey). `ran` is false only for an empty picture.
+     *
+     * turnaus#2094: `stop`, where given, is read between the Nelder-Mead runs, so a board
+     * that stops while its background check is fitting is not held for the rest of the fit.
+     * A raised stop gives `stopped` and no match. Given nothing, the fit is #2093's exactly.
+     */
+    inline Fit fitBoard(const cv::Mat &frame, const std::atomic<bool> *stop = nullptr)
     {
+        auto stopping = [stop] { return stop != nullptr && stop->load(); };
         using namespace detail;
         Fit out;
         if (frame.empty())
@@ -424,6 +433,11 @@ namespace grey_fit
                         for (int k = 0; k < 6; k++)
                         {
                             const double t = k * 6 * CV_PI / 180;
+                            if (stopping())
+                            {
+                                out.stopped = true;
+                                return out;
+                            }
                             P h = {c.x, c.y, a * std::cos(t), -a * std::sin(t), a * f * std::sin(t), a * f * std::cos(t),
                                    q * std::sin(t), q * std::cos(t)};
                             const double s = simplex(wide, h, 0.12, 120);
@@ -439,6 +453,11 @@ namespace grey_fit
         P h(8, 0.0);
         for (size_t i = 0; i < found.size() && i < 8; i++)
         {
+            if (stopping())
+            {
+                out.stopped = true;
+                return out;
+            }
             P p = found[i].second;
             simplex(wide, p, 0.06, 400);
             simplex(mid, p, 0.03, 500);

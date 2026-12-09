@@ -10,6 +10,8 @@
 #include "calibration/board_model.hpp"
 #include "calibration/ring_census.hpp"
 #include "calibration/geometry_calibration.hpp"
+#include "calibration/grey_check.hpp"
+#include "calibration/grey_fit.hpp"
 #include "calibration/wire_processing.hpp"
 #include "detection/dart_processing.hpp"
 #include "detection/score_processing.hpp"
@@ -23,6 +25,7 @@
 #include "calibration/number_anchor.hpp"
 #include "calibration/calibration_reason.hpp"
 #include "utils/start_report.hpp"
+#include "utils/background_priority.hpp"
 
 using namespace cv;
 using namespace std;
@@ -367,6 +370,7 @@ void GeometryDetector::lookAgainAtRefusedCameras()
         vector<look_choice::Passed> passed;
         vector<DartboardCalibration> fits; // fits[k] is passed[k]'s calibration
         Mat last_picture;                  // turnaus#2093: this camera's last look
+        Mat sealed_picture;                // turnaus#2094: the picture of the look the seal picks
     };
     const int selection = std::min(kFurtherLooks, budget);
     const bool first_wins = firstLookWins();
@@ -443,6 +447,14 @@ void GeometryDetector::lookAgainAtRefusedCameras()
             const double r = fresh.wires.fit_coherence;
             w.passed.push_back({look, r});
             w.fits.push_back(fresh);
+            // turnaus#2094: the seal's own choice, asked of the looks so far. It moves to a
+            // look only when that look is the newest passed, so the last picture kept here is
+            // the sealed look's, and one picture a camera is held rather than one a look.
+            if ((first_wins ? look_choice::firstWins(w.passed) : look_choice::best(w.passed)) ==
+                (int)w.passed.size() - 1)
+            {
+                w.sealed_picture = images[i];
+            }
             if (look <= selection)
             {
                 w.passed_within_selection = true;
@@ -476,6 +488,10 @@ void GeometryDetector::lookAgainAtRefusedCameras()
             continue;
         }
         calibrations[w.camera] = w.fits[k];
+        if (w.camera < colour_pictures.size() && grey_fit::asked() != grey_fit::Mode::Always)
+        {
+            colour_pictures[w.camera] = w.sealed_picture; // turnaus#2094
+        }
         string every;
         for (const look_choice::Passed &p : w.passed)
         {
@@ -1073,6 +1089,17 @@ bool GeometryDetector::initialize(const vector<camera::Frame> &calibration_frame
                 debug_mode,
                 target_width,
                 target_height);
+
+            // turnaus#2094: what each camera the colour method calibrated was calibrated
+            // from, for the check after the seal. Under OD_GREY_FIT=always no camera is.
+            colour_pictures.assign(calibrations.size(), Mat());
+            for (size_t i = 0; i < calibrations.size() && i < initial_frames.size(); i++)
+            {
+                if (calibrations[i].sees_board && grey_fit::asked() != grey_fit::Mode::Always)
+                {
+                    colour_pictures[i] = initial_frames[i];
+                }
+            }
 
             // #1445: and a second picture for any camera that slot is still empty for.
             //
@@ -1683,7 +1710,86 @@ bool GeometryDetector::initialize(const vector<camera::Frame> &calibration_frame
     sealed_geometry = geometry_agreement::fingerprint(calibrations);
     log_info("GEOMETRY SEALED: " + sealed_geometry);
 
+    // turnaus#2094: after the seal and on its way out, so this start is as long as it was.
+    if (!from_cache)
+    {
+        startGreyCheck();
+    }
+
     return initialized;
+}
+
+GeometryDetector::~GeometryDetector()
+{
+    grey_check_stop = true;
+    if (grey_check_thread.joinable())
+    {
+        grey_check_thread.join();
+    }
+}
+
+void GeometryDetector::startGreyCheck()
+{
+    if (!grey_check::asked() || grey_fit::asked() == grey_fit::Mode::Always || grey_check_thread.joinable())
+    {
+        return;
+    }
+
+    // Copies: the thread reads nothing this detector goes on to hold or change. The bull is
+    // the one the board plane is built through, the ring the doubles ring scoring reads.
+    struct Job
+    {
+        int camera;
+        Mat picture;
+        Point2d bull;
+        RotatedRect doubles;
+    };
+    vector<Job> jobs;
+    string named;
+    for (size_t i = 0; i < calibrations.size() && i < colour_pictures.size(); i++)
+    {
+        if (!calibrations[i].sees_board || colour_pictures[i].empty())
+        {
+            continue;
+        }
+        const Point2f bull = geometry_calibration::planeBullOf(calibrations[i]);
+        jobs.push_back({(int)i, colour_pictures[i].clone(), Point2d(bull.x, bull.y),
+                        calibrations[i].ellipses.outerDoubleEllipse});
+        named += (named.empty() ? "" : ", ") + to_string(i + 1);
+    }
+    colour_pictures.clear();
+    if (jobs.empty())
+    {
+        return;
+    }
+
+    log_info("GREY CHECK: camera(s) " + named + ", calibrated by colour, are fitted again with the "
+             "black-and-white fit in the background, one at a time at the lowest priority; scoring "
+             "does not wait for it and the board scores with the colour calibration (turnaus#2094) "
+             "[OD_GREY_CHECK=off]");
+    std::atomic<bool> *stop = &grey_check_stop;
+    grey_check_thread = std::thread(
+        [jobs, stop]
+        {
+            background_priority::lowerThisThread();
+            for (size_t n = 0; n < jobs.size(); n++)
+            {
+                const grey_fit::Fit fit = stop->load() ? grey_fit::Fit() : grey_fit::fitBoard(jobs[n].picture, stop);
+                if (stop->load() || fit.stopped)
+                {
+                    string left;
+                    for (size_t m = n; m < jobs.size(); m++)
+                    {
+                        left += (left.empty() ? "" : ", ") + to_string(jobs[m].camera + 1);
+                    }
+                    log_info("GREY CHECK: the board stopped before camera(s) " + left +
+                             " were checked; nothing is said about them (turnaus#2094)");
+                    return;
+                }
+                log_info(grey_check::sentence(jobs[n].camera + 1,
+                                              grey_check::compare(jobs[n].bull, jobs[n].doubles, fit), fit));
+            }
+        });
 }
 
 /**
