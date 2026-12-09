@@ -21,6 +21,8 @@
 #include "calibration/geometry_agreement.hpp"
 #include "calibration/board_recognition.hpp"
 #include "calibration/number_anchor.hpp"
+#include "calibration/calibration_reason.hpp"
+#include "utils/start_report.hpp"
 
 using namespace cv;
 using namespace std;
@@ -364,6 +366,7 @@ void GeometryDetector::lookAgainAtRefusedCameras()
         int looked_at = 0;
         vector<look_choice::Passed> passed;
         vector<DartboardCalibration> fits; // fits[k] is passed[k]'s calibration
+        Mat last_picture;                  // turnaus#2093: this camera's last look
     };
     const int selection = std::min(kFurtherLooks, budget);
     const bool first_wins = firstLookWins();
@@ -423,6 +426,7 @@ void GeometryDetector::lookAgainAtRefusedCameras()
             }
 
             w.looked_at++;
+            w.last_picture = images[i]; // turnaus#2093: what the fit is given if every look refuses
             // `ARepeat`: this camera's refusal was said out loud once already, on the
             // averaged frame, and saying it again is the only thing a further look can
             // add that nobody wants. The sentence itself is unchanged and is still
@@ -491,6 +495,19 @@ void GeometryDetector::lookAgainAtRefusedCameras()
                                    "goes to the earliest look; look:R " + every + ")") +
                  ", so the averaged frame was a worse "
                  "reading than this one and not a camera that cannot be scored with (#1456)");
+    }
+
+    // turnaus#2093: THE FINAL REFUSAL. A camera every look refused is tried once with the
+    // black-and-white fit, on its last look (geometry_calibration::rescueWithGreyFit), and is
+    // the fit's at a match of OD_GREY_FIT_MIN or more. A camera a look calibrated never gets
+    // here, so a board the colour method calibrates is measured as it always was.
+    for (const Watched &w : watched)
+    {
+        if (std::find(still_refused.begin(), still_refused.end(), w.camera) != still_refused.end() &&
+            geometry_calibration::rescueWithGreyFit(w.last_picture, (int)w.camera, calibrations[w.camera]))
+        {
+            still_refused.erase(std::find(still_refused.begin(), still_refused.end(), w.camera));
+        }
     }
 
     vector<int> rescued;
@@ -1035,6 +1052,7 @@ bool GeometryDetector::initialize(const vector<camera::Frame> &calibration_frame
                         "asked about whether it can score");
             initialized = true;
             calibrated = true;
+            start_report::calibrationWas("REUSED", {}); // turnaus#2096: this exit skips the seal below
             return true;
         }
     }
@@ -1625,6 +1643,43 @@ bool GeometryDetector::initialize(const vector<camera::Frame> &calibration_frame
     // calibration, and the three failures, which seal the empty geometry they are going
     // to fault on. A board that seals nothing is a board that could not be shown to have
     // adopted anything later, which is the one outcome this must not have.
+    // turnaus#2096: what kind of calibration this start made and why each camera that failed
+    // did, for the heartbeat. Read here because every path initialize leaves by passes this
+    // line, and only now is each camera's slot final -- after #1445's looks and whatever
+    // rescued a camera. calibration_reason.hpp holds the mapping from the refusal each camera
+    // recorded first; a camera that calibrated in the end has not failed.
+    {
+        const size_t slots = std::max(calibrations.size(), initial_frames.size());
+        vector<calibration_reason::Slot> each(slots);
+        for (size_t i = 0; i < slots; i++)
+        {
+            const bool framed = i < initial_frames.size() && !initial_frames[i].empty();
+            if (i < calibrations.size())
+            {
+                each[i].calibrated = calibrations[i].sees_board;
+                each[i].no_frame = !framed ||
+                                   board_look::verdict(calibrations[i].look) == board_look::Refused::NoFrame;
+            }
+            else
+            {
+                each[i].no_frame = true;
+            }
+        }
+        vector<beat_body::CameraFailure> failed;
+        string said;
+        for (const calibration_reason::Failure &f :
+             calibration_reason::failures(each, board_sight::cameraFaults()))
+        {
+            failed.push_back({f.camera, calibration_reason::word(f.reason)});
+            said += (said.empty() ? "" : ", ") + string("camera ") + to_string(f.camera) + " " +
+                    calibration_reason::word(f.reason);
+        }
+        const string kind = from_cache ? "REUSED" : "MEASURED";
+        start_report::calibrationWas(kind, failed);
+        log_info("CALIBRATION " + kind + ": " + (said.empty() ? string("every camera calibrated") : "failed: " + said) +
+                 " -- the reason is the first refusal each camera recorded (turnaus#2096)");
+    }
+
     sealed_geometry = geometry_agreement::fingerprint(calibrations);
     log_info("GEOMETRY SEALED: " + sealed_geometry);
 

@@ -154,6 +154,13 @@ the top of the frame (to 30 and 40). The Harrows' red is a salmon (hue 4..8, sat
 124..142 where the ring was sampled) and keys; its green keys. What did not hold on it is the floor: see
 "A board whose black beds key red" below.
 
+**A camera that key refuses is tried once more without colour (turnaus#2093, the default).**
+The black-and-white fit (`grey_fit.hpp`) assumes only that the board has light and dark beds
+alternating every 18 degrees, rings at a grey between them, and a dark surround. It is run on a
+camera's first refusal, and its calibration is used at a match of `OD_GREY_FIT_MIN` (0.80) or
+more. So a colour key that fails in the room's light no longer has to mean the camera is set aside:
+see "A camera the colour method refuses" below.
+
 ## Fixtures
 
 - `mocks/rig-20260918/` — evidence, with `GROUND-TRUTH.md` (21 throws, 2 misses).
@@ -2229,6 +2236,56 @@ next touches it or 30 s pass.
 | date | launcher | detector before | requests at the refuser | journal: retry line | journal: installed | clock line | notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | *not yet run* | | | | | | | |
+
+## The club board's 403, and a launcher that only a package moves (turnaus#2097)
+
+**What the board said, 2026-12-09.** At 02:23:51 and again at 14:06:20, three lines in the same
+second each time: the stable channel publishes 0.1.22, "The release could not be fetched: HTTP
+403.", and the board starts 0.1.19. curl on the same Pi fetched the same url at 14:27.
+
+**The download code is not the cause -- measured.** `fetchArtefactOverHttp()` and the
+transport under it are byte-identical from v0.1.14 to v0.1.22 (only #1912's `Session`, which the
+fetch does not use, was added). Built from v0.1.19's `src/` with OpenSSL and run on the gate PC
+against the real `.../v0.1.22/opendartboard-0.1.22-linux-arm64.tar.gz`: **200, 2,515,151 bytes**.
+Hop by hop: github.com is asked with `Host: github.com`, `User-Agent: cpp-httplib/0.14.3`,
+`Accept: */*`, `Connection: close` and answers 302 to `release-assets.githubusercontent.com`
+with an Azure SAS query (`sp`, `sv`, `se`, `rscd=attachment%3B+filename%3D...`, `sig`, `jwt`,
+...); the asset host is asked with `Host: release-assets.githubusercontent.com` and answers 206
+to a probe range (`Server: Windows-Azure-Blob/1.0`). Two suspicions are closed by it:
+
+- *httplib carries `Host: github.com` across the redirect.* It does not: httplib 0.14.3
+  restores the request it saved before `write_request()` added Host (`handle_request`,
+  `req = req_save`). Sent on purpose, a carried Host draws **500** "Fastly error: unknown
+  domain: github.com" -- not a 403.
+- *httplib re-encodes the signed query.* It does write rscd's literal `+` as `%2B`; the asset
+  host accepts that (206 with curl, 200 through the launcher's transport).
+
+`testers/i2097_check.sh` pins this: a redirect of that shape to another host, whose stub refuses
+a foreign Host and a changed query, is fetched whole by the launcher's own code.
+
+**The board's launcher is older than 0.1.19 -- read from its journal.** A 0.1.19-or-later launcher
+(#1900) says what the clock was before a fetch, and after a 403 says "trying again, 2 of 3, in 5
+seconds" and waits 5 + 15 s; the board said neither, and its three lines share one second. That
+is a launcher without #1900: the Pi 5 was on launcher **0.1.15** at #1900's measurement. On a Pi
+the launcher is the `.deb`'s `/usr/local/bin/opendartboard-launcher`, and the channel installs
+the **detector** only (ADR-0077 §1, `release.yml`: "a new launcher is fetched by hand"). So a
+board that took 0.1.16..0.1.19 over the wire still runs the deb's launcher, and #1900's retry
+and clock wait -- written for a 403 at a start on this same board -- have never reached it.
+
+**Not explained: why GitHub answers that launcher 403.** It was not reproduced here. What
+differs between the board and curl on the board is the User-Agent (`cpp-httplib/0.14.3`), the
+TLS stack and the moment (each refusal was the first request after a start). The next look at
+the board should read `dpkg-query -W opendartboard` (the launcher's version) and whether a later
+`OD_UPDATE_NOW` restart (#1900, above) still reads 403.
+
+**The one-off step for a Pi on a launcher older than 0.1.19.** Not run by #2097. Install the
+current release's `.deb` by hand; it brings the 0.1.22 detector AND a launcher with #1900's
+retry and clock wait, and its `postinst` clears `/var/lib/opendartboard/opendartboard` and
+`update/` so the deb's detector runs ("Installed once by hand", above):
+
+    cd /tmp && curl -fLO https://github.com/Apaiko-Oy/OpenDartboard/releases/download/v0.1.22/opendartboard_0.1.22-1_arm64.deb
+    sudo apt install ./opendartboard_0.1.22-1_arm64.deb
+    dpkg-query -W opendartboard && systemctl status opendartboard
 
 ## A Raspberry Pi pairs over TLS, and which builds can (turnaus#1798)
 
@@ -4438,3 +4495,200 @@ the rest of `run_all.sh` (171 testers), any Windows build (`logging::heldLines` 
   afternoon start (the averaged frame and a few looks per camera, in colour), and a short
   recording with darts.
 
+
+## A board waits for its cameras to settle before it calibrates (turnaus#2092), `OD_SETTLE_MS`, default
+
+**What the club's log shows.** `harrows-20261117/board.log` holds three starts. On two of
+them (18:25:33 and 21:09:41) all three cameras were refused on the averaged frame and every
+camera but one passed on #1445's first further look:
+
+| start | camera 1 | camera 2 | camera 3 | first look |
+|---|---|---|---|---|
+| 18:25:33 | doubles ring not fitted, 44 of 120 rays | ring within 0 px of the frame edge | 72.1% of the whole picture keys red or green | 1, 2, 3 all pass (R 0.93, 0.96, 0.83) |
+| 21:09:41 | doubles ring not fitted, 33 of 120 rays | ring within 0 px of the frame edge | 75.5% of the whole picture keys red or green | 2 and 3 pass (R 0.91, 0.87); camera 1 refused on all 31, #2003's fault |
+
+The averaged picture is `readAveraged(30)`, and it started the instant the third camera
+opened: `Camera/video 3 initialized successfully` and `Capturing frames for calibration...`
+carry the same millisecond. Its first frame arrived about 0.4 s after that (`CAPANCHOR`) and
+the thirtieth about 2.2 s after (`Performing immediate calibration`). A camera's whole
+picture keying as board colour is a colour cast over everything, which is what an automatic
+white balance that has not converged looks like. **That is the likeliest reading and it is
+not measured**: no start kept its frames. Nothing in the code points elsewhere -- there is
+no retry loop in front of the average; #1445's looks are the retry, and on these two starts
+they rescued five of the six refused cameras on their first look.
+
+**The wait.** Between the cameras opening and `readAveraged(30)`, `scorer.cpp` reads frames
+and watches each camera's mean blue, green and red (`src/utils/camera_settle.hpp`). A camera
+has settled when, over its last 15 frames, each of the three means stayed within 3 levels of
+255. Brightness is all three moving together and white balance is one moving against the
+others, so one test covers both. The wait ends when every camera has settled or when
+`OD_SETTLE_MS` (default **10000**) has passed. One line per camera:
+
+    SETTLE: camera 1 settled after 1834 ms and 56 frames -- the mean blue, green and red of its picture each stayed within 3.0 of 255 over its last 15 frames, ...
+    SETTLE: camera 2 hit the 10000 ms limit (OD_SETTLE_MS) after 10012 ms and 300 frames still changing -- over its last 15 frames one colour's mean moved by 7.4 of 255 ...
+
+The 15 frames and the 3 levels are chosen, not measured on the rig. A camera that never
+reads as steady -- a lamp beating against the frame rate, say -- costs the limit and is then
+calibrated on as it is, which is the board before this change.
+
+**No wait at all**, each said in its own `SETTLE:` line:
+
+- `--reuse-calibration` with a cache file on disk. The start scores on what the last start
+  measured. With the flag and no cache the board calibrates, so it waits.
+- Any source that is a video file (`CaptureSource::isFile`). A recording has no exposure to
+  settle, and reading it ahead would move the calibration window every replay is measured on
+  (#1551). So no fixture, tester or bakeoff run waits, and none of their numbers can move.
+- `OD_SETTLE_MS=0`, the board before this change. A value that is not a whole number of
+  milliseconds is refused at WARN and the default stands.
+
+`testers/i2092_check.sh` (`2092-settle`) holds the rule on synthetic pictures and a 33 ms
+synthetic clock, with six mutations each red as predicted (no wait: 11 FAILs; band ignored:
+6; colour blind: 1; limit ignored: 6; `--reuse-calibration` waits: 1; a dark camera spins: 1).
+**Measured 2026-12-09 (1555-bakeoff, OD_WINDOW_UNIT=cycles):** a810322 82/86 r18+r22 and
+143..149/158 pooled; this branch (#2092 and #2096 together) the same, and the 2,329 SCORE,
+refusal, LOOK AGAIN, CAMERAS and GEOMETRY SEALED lines of the seven replays differ in nothing
+but `Processing: N ms`, with all seven census files identical. Every replay logs
+`SETTLE: not waiting ... a video file`. What it cannot show is that waiting fixes the club's starts. The next start's `SETTLE:` lines
+are the first measurement: how long the rig's cameras take to settle, and whether the
+averaged frame then passes.
+
+## Why each camera failed, on the heartbeat (turnaus#2096)
+
+Every beat now says how this start went: `start` (a ULID per run), `startRequest`,
+`calibration`, and once calibration has finished `calibrationMs` and `calibrationFailures`.
+`docs/api.md` has the body. The log says the same once per start:
+
+    START 01JEX3T0Q8Z5K2V7N4M6B1C9D0 (turnaus#2096)
+    CALIBRATION MEASURED: failed: camera 3 WIRES_UNCERTAIN -- the reason is the first refusal each camera recorded (turnaus#2096)
+
+Each refusal in `geometry_calibration.cpp` records one sentence per camera
+(`board_sight::recordCameraFault`, first wins), and
+`src/detector/geometry/calibration/calibration_reason.hpp` reads the reason from that
+sentence's opening words. The refusal paths are untouched:
+
+| refusal recorded | reason |
+|---|---|
+| a camera that gave no frame (blank slot, `NoFrame`, or no frame on a cached start) | `NO_PICTURE` |
+| `did not calibrate: there is no board in this frame` | `NO_BOARD` |
+| `did not calibrate: it is not looking at the dartboard: N% of its whole picture...` (flood; `OD_LOOK=frame`'s single test) | `NO_BOARD` |
+| `is not looking at the dartboard: N% of the circle its own board spans` (ring fitted, filled blob) | `NO_BOARD` |
+| `... is not looking at a WHOLE dartboard` | `BOARD_CUT_OFF` |
+| `did not calibrate: the bull could not be found` | `BULL_NOT_FOUND` |
+| `did not calibrate: the doubles ring could not be fitted` (and board_look's `no doubles ring could be traced`) | `RING_NOT_FOUND` |
+| `did not calibrate: the wire stage found N wire boundaries where a board has 20` / `N of the 20` | `WIRES_MISCOUNTED` |
+| `did not calibrate: the wire stage could not place a board plane it trusts` | `WIRES_UNCERTAIN` |
+| anything else, including a camera refused with nothing recorded (a cached slot that was refused at an earlier start) | `OTHER` |
+
+On the club's log of 2026-11-17 the six averaged-frame refusals would read `RING_NOT_FOUND`,
+`BOARD_CUT_OFF` and `NO_BOARD` per start -- and none of them would be sent, because each of
+those cameras but the 21:09 camera 1 was then sealed by a further look. That camera would go
+out as `RING_NOT_FOUND`, its first refusal, not the `WIRES_UNCERTAIN` its looks said.
+
+## A camera the colour method refuses (turnaus#2093): the black-and-white fit, `OD_GREY_FIT`, default
+
+**The finding.** The trial of 2026-12-09 (`~/opendartboard/grey-trial-20261209/`) made 81
+pictures from nine stills (the club's three Harrows start-up pictures and six Winmau rig frames)
+under nine simulated lights. The colour method placed the board on 30 of them, and on none of
+the nine in warm light. A fit that uses only the black and white beds placed it on all 81.
+
+**The change.** `grey_fit.hpp` is that fit. It finds the bull where the bed edges meet, then
+fits a plane map of the board's beds to the grey picture by Nelder-Mead. The score is a
+normalised correlation (1 = perfect), taken in five 72-degree sectors and averaged.
+`grey_rescue.hpp` writes from the map what the colour path writes: the six ring ellipses (the
+board's circles through the map), the bull to a fraction of a pixel, twenty wires (the
+template's bed edges given to `wire_model`'s own twenty-fold fit on the plane through the
+doubles ring), and the orientation. The orientation is `orientation_processing`'s own step,
+run on the fitted geometry. It reads the printed numbers off the frame and never reads the
+colour mask, so which bed is the 20 is decided the same way for both methods.
+
+**Where it runs.** Once per camera, at the final refusal: in `lookAgainAtRefusedCameras`,
+after the further looks are sealed, on each camera that every look refused, using its last
+look (`geometry_calibration::rescueWithGreyFit`). The camera is the fit's only when the match
+is at least `OD_GREY_FIT_MIN` (default 0.80). Otherwise the colour refusal stands, and one INFO
+line says the fit was tried and what it matched. A rescued camera leaves `still_refused`, so
+`faultAfterLooks` counts it as rescued, and its `cameraFaults` entry is erased. The CAMERAS
+line adds `calibrated by the black-and-white fit: <n>` only when some camera is. A camera the
+colour method or a look calibrates never reaches the call.
+
+It does **not** run on the averaged frame. With the fit forced there, rig-20260922's cameras
+were calibrated on the frame that holds visit 1's parked dart. No look was taken, the
+background was not re-taken (#1605), and that run read 3 darts undetected and a scoring
+phantom. It does not run under `OD_CALIBRATION_LOOKS=once`, on a source that offers no further
+look, in the camera probe (`board_cameras.hpp`), or in the geometry review.
+
+| setting | values |
+|---|---|
+| `OD_GREY_FIT` | unset / `on`: the backup above. `off`: no backup, the detector before #2093. `always`: the fit is every camera's method and colour is not read -- a measuring switch for the scoring check, not for a board |
+| `OD_GREY_FIT_MIN` | the limit, a match in (0, 1); default 0.80. Anything else is ignored |
+
+**The scoring check: the bakeoff with the fit forced** (`OD_GREY_FIT=always OD_SKIP_BUILD=1
+testers/run_all.sh 1555-bakeoff`, 2026-12-09, the tester's own PASS, 26m45s at load 5-10). It
+is set against main a810322's run on this box the same afternoon (`runs-wt-2092/1555/`,
+742 s):
+
+| | colour (main) | fit forced |
+|---|---|---|
+| POOLED-r18+r22 | 82/86 | **79/86** |
+| POOLED, six runs | 143..149/158 | **135..139/158** |
+| rig-20260918, two runs | 38/40 | 40/40 |
+| rig-20260918, the `OD_SCORE_PATH=vote` pin | 17/20 | 16/20 |
+| rig-20260922, two runs | 44/46 | 39/46 (3 undetected, 1 scoring phantom) |
+| rig-20260929, two runs | 61..67/72 | 56..60/72 |
+
+Every camera of every run calibrated by the fit, at a match of 0.893..0.967. Each camera's
+orientation read the same wire for the 20 as the colour method did. rig-20260922 is not a
+clean comparison: the fit calibrated it on the averaged frame and skipped the looks and the
+background re-take that the colour run had (13 and 8 LOOK AGAIN lines). That is the failure
+described above, not the fit's geometry. rig-20260929 has no looks in either run, so its
+difference is the geometry, 5..7 darts. rig-20260918 is 2 better. **So the fit's geometry
+scores within the bakeoff's spread on r18, and worse on r29.** Measured on one camera-still:
+its doubles ring is 2.5% smaller in pixels than the colour trace's (354x593 against 363x608
+on Harrows camera 1). After the colour path's de-bias (0.985 against the fit's 0.998), the
+two differ by about 1.2%, which is about 2 mm at the doubles. Which of them is right is not
+known.
+
+**The rig fixtures at the default** (`OD_SKIP_BUILD=1 testers/run_all.sh 1555-bakeoff`,
+OD_GREY_FIT unset, 2026-12-09, this branch's binary at 141e432, PASS in 12m35s) are main's:
+POOLED-r18+r22 82/86, POOLED 143..149/158. The 646 `I1555 ACCURACY`, `I1555 POOLED`, `I1536`
+and `I1657` lines of `out.txt` are identical to main's run. The `SCORE:` lines of all seven
+replays (26, 26, 26, 28, 30, 46, 46) are identical too, with `Processing: N ms` stripped. No
+line names the black-and-white fit: every camera the fixtures refuse on the averaged frame
+seals a colour look, so the call is never reached.
+
+**On the stills** (`testers/i2093_run.sh`, `2093-greyfit`, PASS in 12m56s at load 5-10). There
+are nine stills: the club's three and the trial's six Winmau. Each is read as it is and under
+warm, very warm and colourless light, one binary, with `OD_GREY_FIT=off` and unset. As they
+are, all nine calibrate by colour, and the unset row is the pin's byte for byte, with no fit
+run. Under the three lights the colour method refuses **27 of 27**, and the fit rescues
+**27 of 27** at a match of 0.943..0.967. Each rescued camera is on colour's wedge 20 and within
+6 px of colour's bull on the same still; most are within 3 px. Harrows camera 2 is held to
+(646,228), where its best live looks put it (#2003 above). The fit reads (646,226) there, where
+colour's still reads (652,229). A picture with the board painted out matched 0.281 and 0.238,
+and a scrambled one 0.268 and 0.331; all four stay refused, and the log says what the fit matched.
+The trial's other six lights were not run through the integrated path. The trial reads
+0.943..0.968 on them.
+
+The same harness on this tree with the default turned to `off`
+(`testers/i2093_run.sh <copy>`, the fit taken out) is red, rc=1:
+
+```
+FAIL rescued harrows1 warm: sees=0 match=none bull (0,0) against colour's (698,298), wedge20=-1 against 7, geometryAccepted=0
+FAIL rescued 0 of 27
+FAIL noboard harrows1 noboard: sees=0, fit line absent, match none
+```
+
+**Time.** 8..14 s per camera on this PC in the trial (one process, -O2), 13.3 s in the check
+under `--cpus=1`, and 34..70 s inside the bakeoff's container at host load 5-10. The fit is
+single-threaded scalar float code: about 320 Nelder-Mead runs over about 5,700 samples each,
+plus a vote over every edge pixel for about 9,600 bull candidates. A Raspberry Pi 4 runs that
+kind of code roughly 4-6 times slower than this PC, so the **estimate is 50-80 s per refused
+camera** on an idle Pi. That is not measured. Read the real figure from a board's log after
+release, from the `in N s` of the line that says the fit was tried.
+
+**Not done, not known.**
+- The fit's geometry on darts at the club. No dart footage of the Harrows exists.
+- Why r29 scores 5..7 darts worse with the fit. The rings come from the map and the board
+  model's held-out residuals are then near zero by construction, so `geometryAccepted` says
+  nothing about a fitted camera.
+- The half-hidden board of the trial scored 0.60 with wrong rings, under the limit. Nothing
+  between 0.60 and 0.84 has been seen, so the limit's margin on that side is one picture.

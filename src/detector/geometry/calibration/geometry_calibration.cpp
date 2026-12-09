@@ -5,6 +5,7 @@
 #include <numeric>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "utils.hpp"
@@ -24,6 +25,8 @@
 #include "wire_model.hpp"
 #include "board_model.hpp"
 #include "ring_census.hpp"
+#include "grey_fit.hpp"    // turnaus#2093
+#include "grey_rescue.hpp" // turnaus#2093
 
 using namespace cv;
 using namespace std;
@@ -331,7 +334,7 @@ namespace geometry_calibration
                                                  bool darkRedSetAside, color_processing::RedKeyReading *redKey,
                                                  bool *ringNotFitted);
 
-    DartboardCalibration calibrateSingleCamera(const Mat &frame, int cameraIdx, bool debugMode, RefusalIs voice)
+    static DartboardCalibration calibrateByColour(const Mat &frame, int cameraIdx, bool debugMode, RefusalIs voice)
     {
         const RedKey key = redKeyAsked();
         if (key == RedKey::Always)
@@ -399,6 +402,175 @@ namespace geometry_calibration
             logging::log(line.message, line.level, line.moduleName);
         }
         return second;
+    }
+
+    /**
+     * turnaus#2093: the cameras the black-and-white fit calibrated, for the CAMERAS line. A
+     * camera calibrated by colour is taken out again, so the line names the method that made
+     * the calibration each camera is scoring with.
+     */
+    static std::set<int> &greyFitted()
+    {
+        static std::set<int> cameras;
+        return cameras;
+    }
+
+    static string fixed3(double v)
+    {
+        char buffer[32];
+        snprintf(buffer, sizeof buffer, "%.3f", v);
+        return buffer;
+    }
+
+    static string fixed1(double v)
+    {
+        char buffer[32];
+        snprintf(buffer, sizeof buffer, "%.1f", v);
+        return buffer;
+    }
+
+    /**
+     * turnaus#2093: THE BLACK-AND-WHITE FIT (grey_fit.hpp, grey_rescue.hpp), as a calibration.
+     * `sees_board` only where the fit's match clears `OD_GREY_FIT_MIN` and its wires are a
+     * board's twenty. Says nothing; the caller says what came of it.
+     */
+    static DartboardCalibration calibrateByGreyFit(const Mat &frame, int cameraIdx, bool debugMode,
+                                                   const DartboardCalibration &refused, grey_fit::Fit &fit)
+    {
+        fit = grey_fit::fitBoard(frame);
+        DartboardCalibration calibration = grey_rescue::calibrationOf(frame, cameraIdx, fit, refused, debugMode);
+        calibration.sees_board = fit.ran && fit.match >= grey_fit::minimumMatch() && calibration.wires.isValid;
+        return calibration;
+    }
+
+    static string greyFitSentence(const DartboardCalibration &calibration, const grey_fit::Fit &fit)
+    {
+        return "match " + fixed3(fit.match) + " against a limit of " + fixed3(grey_fit::minimumMatch()) +
+               " [OD_GREY_FIT_MIN], bull (" + fixed1(fit.h[0]) + "," + fixed1(fit.h[1]) + "), doubles ring " +
+               to_string((int)lround(calibration.ellipses.outerDoubleEllipse.size.width)) + "x" +
+               to_string((int)lround(calibration.ellipses.outerDoubleEllipse.size.height)) +
+               " px, wires R=" + fixed3(calibration.wires.fit_coherence) + ", in " + fixed1(fit.seconds) + " s";
+    }
+
+    DartboardCalibration calibrateSingleCamera(const Mat &frame, int cameraIdx, bool debugMode, RefusalIs voice)
+    {
+        const grey_fit::Mode greyFit = grey_fit::asked();
+
+        if (greyFit == grey_fit::Mode::Always)
+        {
+            // A measuring switch: the fit is this camera's method and colour is not read.
+            grey_fit::Fit fit;
+            DartboardCalibration blank;
+            blank.camera_index = cameraIdx;
+            DartboardCalibration calibration = calibrateByGreyFit(frame, cameraIdx, debugMode, blank, fit);
+            if (calibration.sees_board)
+            {
+                greyFitted().insert(cameraIdx);
+                log_info("Camera " + log_string(cameraIdx + 1) + " calibrated by the black-and-white fit, the "
+                         "colour method not read [OD_GREY_FIT=always]: " + log_string_src(greyFitSentence(calibration, fit)));
+            }
+            else
+            {
+                greyFitted().erase(cameraIdx);
+                log_error("Camera " + log_string(cameraIdx + 1) + " did not calibrate: the black-and-white fit " +
+                          (fit.ran ? log_string_src(greyFitSentence(calibration, fit)) : string("had no picture")) +
+                          " [OD_GREY_FIT=always]");
+                board_sight::recordCameraFault(cameraIdx, "camera " + to_string(cameraIdx + 1) +
+                                                              " did not calibrate: the black-and-white fit's match is " +
+                                                              fixed3(fit.match));
+            }
+            return calibration;
+        }
+
+        const DartboardCalibration colour = calibrateByColour(frame, cameraIdx, debugMode, voice);
+        if (colour.sees_board)
+        {
+            greyFitted().erase(cameraIdx);
+        }
+        return colour;
+    }
+
+    /** turnaus#2093: how close the fitted doubles ring may come to a frame edge, in pixels. */
+    static const double kGreyRingMarginPx = 2.0;
+
+    /**
+     * turnaus#2093: why a fit that cleared the limit still cannot be a camera's calibration, or
+     * "" if it can. The ring's extent is the rotated ellipse's own, not its bounding box's.
+     */
+    static string greyFitUnseen(const DartboardCalibration &grey, const Size &frame)
+    {
+        const RotatedRect &ring = grey.ellipses.outerDoubleEllipse;
+        const double a = ring.size.width / 2.0, b = ring.size.height / 2.0;
+        const double t = ring.angle * CV_PI / 180.0;
+        const double halfX = std::sqrt(a * a * std::cos(t) * std::cos(t) + b * b * std::sin(t) * std::sin(t));
+        const double halfY = std::sqrt(a * a * std::sin(t) * std::sin(t) + b * b * std::cos(t) * std::cos(t));
+        const double room = std::min(std::min(ring.center.x - halfX, frame.width - 1 - (ring.center.x + halfX)),
+                                     std::min(ring.center.y - halfY, frame.height - 1 - (ring.center.y + halfY)));
+        if (room < kGreyRingMarginPx)
+        {
+            return "its doubles ring comes within " + fixed1(room) + " px of the frame's edge, under the " +
+                   fixed1(kGreyRingMarginPx) + " px a board wholly in shot leaves, so part of the board is outside "
+                   "this camera's picture";
+        }
+        if (grey.orientation.cameraPosition == orientation_processing::CameraPosition::UNKNOWN)
+        {
+            return "the board's numbers place no orientation (UNKNOWN), so no wire is known to bound the 20";
+        }
+        return "";
+    }
+
+    bool rescueWithGreyFit(const Mat &frame, int cameraIdx, DartboardCalibration &calibration)
+    {
+        if (calibration.sees_board || frame.empty() || grey_fit::asked() != grey_fit::Mode::Backup)
+        {
+            return false;
+        }
+
+        // [===THE BLACK-AND-WHITE FIT===] turnaus#2093. The colour method has refused this
+        // camera for good, in its own words, on the averaged frame and on every further look.
+        // One call, and the refusal stands unless the fit clears the limit.
+        grey_fit::Fit fit;
+        const DartboardCalibration grey = calibrateByGreyFit(frame, cameraIdx, false, calibration, fit);
+        if (!grey.sees_board)
+        {
+            log_info("Camera " + log_string(cameraIdx + 1) + " was tried with the black-and-white fit and stays "
+                     "refused for the reason above (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
+                     (grey.wires.isValid ? string("") : string("; its wires are not a board's twenty")));
+            return false;
+        }
+
+        // A fit is a whole board's map, so it is refused where the camera cannot see the whole
+        // board -- the fitted doubles ring leaves the frame, by its exact extent, closer than
+        // kGreyRingMarginPx to an edge -- or where the board's numbers place no orientation.
+        // 1733-rescued's cut clip is both: match 0.897, the ring past the right edge,
+        // orientation UNKNOWN. The camera keeps the colour method's refusal and its reason.
+        const string unseen = greyFitUnseen(grey, frame.size());
+        if (!unseen.empty())
+        {
+            log_info("Camera " + log_string(cameraIdx + 1) + " was tried with the black-and-white fit and stays "
+                     "refused for the reason above (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
+                     ", but " + unseen);
+            return false;
+        }
+
+        // The colour method's fault for this camera is no longer true of it: it is scoring.
+        // turnaus#2096: a reason code recorded for it by that refusal is cleared here too.
+        board_sight::cameraFaults().erase(cameraIdx);
+        greyFitted().insert(cameraIdx);
+        log_info("Camera " + log_string(cameraIdx + 1) + " calibrated by the black-and-white fit, the colour "
+                 "method having refused it (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
+                 "; orientation " + log_string_src(orientation_processing::cameraPositionToString(
+                                         grey.orientation.cameraPosition)) +
+                 ", wedge 20 at wire " + log_string(grey.orientation.wedge20WireIndex) +
+                 " [OD_GREY_FIT=off refuses it as the colour method did]");
+        {
+            const board_model::BoardProfile profile = board_model::profileFromSpec(perspective_processing::DartboardSpec());
+            const board_model::BoardFit boardFit =
+                board_model::fitBoardToCamera(profile, grey, wire_processing::conicOfDoublesFor(grey));
+            log_info("Camera " + log_string(cameraIdx + 1) + " " + log_string_src(boardFit.story));
+        }
+        calibration = grey;
+        return true;
     }
 
     static DartboardCalibration calibrateAsKeyed(const Mat &frame, int cameraIdx, bool debugMode, RefusalIs voice,
@@ -1157,6 +1329,18 @@ namespace geometry_calibration
                           " are looking at the dartboard";
             if (count > 0)
                 line += " (" + seeing + ")";
+            // turnaus#2093: named only where a camera is scoring through the black-and-white
+            // fit, so a board the colour method calibrates says what it always said.
+            string fitted;
+            for (const auto &calibration : calibrations)
+            {
+                if (calibration.sees_board && greyFitted().count(calibration.camera_index) > 0)
+                {
+                    fitted += (fitted.empty() ? "" : ",") + to_string(calibration.camera_index + 1);
+                }
+            }
+            if (!fitted.empty())
+                line += "; calibrated by the black-and-white fit: " + fitted;
             if (!blind.empty())
                 line += "; refused: " + blind;
             if (!silent.empty())

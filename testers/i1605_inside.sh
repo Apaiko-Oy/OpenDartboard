@@ -119,7 +119,8 @@ R22=/app/mocks/rig-20260922
 R18=/app/mocks/rig-20260918
 # #1631: the unmarked run is the default (31 looks); "-12" is the pin OD_LOOK_BUDGET=12.
 calibrate_once $R22 $RUN/r22-dev.out;                                    RC1=$?
-calibrate_once $R22 $RUN/r22-dev-12.out    OD_LOOK_BUDGET=12;            RC2=$?
+# Section D measures the look budget, not the fit: with turnaus#2093 on, the black-and-white fit rescues the camera the pin used to leave refused, so D pins OD_GREY_FIT=off.
+calibrate_once $R22 $RUN/r22-dev-12.out    OD_LOOK_BUDGET=12 OD_GREY_FIT=off; RC2=$?
 calibrate_once $R22 $RUN/r22-open.out      OD_SEEK_VIDEO=off;            RC3=$?
 calibrate_once $R22 $RUN/r22-open-12.out   OD_SEEK_VIDEO=off OD_LOOK_BUDGET=12; RC4=$?
 calibrate_once $R18 $RUN/r18-dev.out;                                    RC5=$?

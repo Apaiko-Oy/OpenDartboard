@@ -4,6 +4,7 @@
 #include "../utils/od_paths.hpp"
 #include "../utils/geometry_fault.hpp"
 #include "../utils/recalibration.hpp"
+#include "../utils/start_report.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -2243,8 +2244,12 @@ bool TurnausClient::postBeat(const char *condition_word, int &interval_s, int &s
     // a 422 costs the board its condition with it. Both doors take the same body (#1218's
     // rule); the Casual door validates condition and cameras only and so ignores it.
     beat_body::Census census{cameras.fitted, cameras.scoring, cameras.dark};
+    // turnaus#2096: and how this start went -- which start it is, the recalibration request
+    // it answers, what kind of calibration it made, how long that took and why each camera
+    // that failed did. Both doors, the same body; utils/start_report.hpp keeps it.
+    const beat_body::Start start = start_report::snapshot();
     const std::string body =
-        beat_body::body(condition_word, config_.version, states_cameras ? &census : nullptr);
+        beat_body::body(condition_word, config_.version, states_cameras ? &census : nullptr, &start);
 
     if (states_cameras)
     {

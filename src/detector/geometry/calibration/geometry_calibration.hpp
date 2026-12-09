@@ -169,6 +169,17 @@ namespace geometry_calibration
     DartboardCalibration calibrateSingleCamera(const Mat &frame, int cameraIdx, bool debugMode,
                                                RefusalIs voice = RefusalIs::News);
 
+    /**
+     * turnaus#2093: THE ONE CALL AT A CAMERA'S FINAL REFUSAL. A camera the colour method has
+     * refused on the averaged frame and on every further look is tried once with the
+     * black-and-white fit (grey_fit.hpp) on `frame`, its last picture. True, and
+     * `calibration` replaced by the fit's, only where the fit's match clears OD_GREY_FIT_MIN
+     * (0.80) and its wires are a board's twenty; the camera's fault record is cleared then.
+     * False, `calibration` untouched, otherwise -- always under OD_GREY_FIT=off, and under
+     * OD_GREY_FIT=always, where calibrateSingleCamera already ran the fit.
+     */
+    bool rescueWithGreyFit(const Mat &frame, int cameraIdx, DartboardCalibration &calibration);
+
     // Calibrate multiple cameras at once
     // #1445: the CAMERAS census, said by whoever last changed the answer. It used to be
     // printed inside calibrateMultipleCameras; since a refused camera may still be

@@ -516,6 +516,15 @@ slow 1500
 # one -O1 compile. No `slow`: well inside the default 1200.
 tester 2003-harrows       "bash '$T/i2003_run.sh'"
 
+# turnaus#2093: a camera the colour method refuses is tried with the black-and-white fit.
+# Nine stills (the club's Harrows three, the trial's six Winmau) as they are, under warm,
+# very warm and colourless light, and two with no board: asserted that the pin
+# (OD_GREY_FIT=off) refuses all 27 lit pairs, unset rescues all 27 by the fit on colour's
+# bull and wedge 20, the stills as they are read byte for byte as the pin reads them, and the
+# no-board pictures stay refused with the fit's match said. Compiles the calibration sources
+# directly, like 2003-harrows; no detector binary, so OD_SKIP_BUILD changes nothing.
+tester 2093-greyfit       "bash '$T/i2093_run.sh'"
+
 # #1467: the wire stage fits a twenty-fold model instead of counting to twenty. Six
 # sections, the last of which plants a board plane built with no bull in it -- #1466's
 # affine unprojection -- and asserts section 1 could not have passed on that tree. It
@@ -1220,6 +1229,11 @@ tester 1796-pi-launcher   "bash '$T/i1796_check.sh'"
 # build/_deps. MEASURED 2026-10-20 on the 4-core box at load 4-6: 115-144 s wall, rc=0 --
 # 20 s of it the one scenario that waits on the real clock.
 tester 1900-retry         "bash '$T/i1900_check.sh'"
+# turnaus#2097: the launcher's own fetch follows a redirect of GitHub's current shape (a
+# signed Azure query on release-assets) to ANOTHER host, whose server refuses a foreign Host
+# and a changed query, and gets the bytes whole; the mutation (redirects not followed) inside
+# the harness. --network none, no detector binary; needs build/_deps.
+tester 2097-github-redirect "bash '$T/i2097_check.sh'"
 tester 1334-networkless   "bash '$T/i1334_run.sh'"
 # #1383: a blind board given a cycle budget ends, and a blind board says so where a
 # supervisor can read it. Six detector runs on #892's blind fixture and the shipped
@@ -1348,6 +1362,21 @@ tester 1904-capture       "bash '$T/i1904_run.sh'"
 # MEASURED 2026-10-27 on the 4-core box (load 3.8), rc=0: 154 s wall; 25 pure lines, four
 # mutations red as predicted, 43 board checks.
 tester 1929-recalibrate   "bash '$T/i1929_check.sh'"
+# turnaus#2092: a board waits for its cameras to settle (OD_SETTLE_MS, default 10000) before it
+# takes the picture it calibrates from. One compile of the tree on synthetic pictures and a
+# synthetic 33 ms clock (a steady camera settles on its first 15 frames, a camera ramping its
+# exposure or its white balance is waited for, the limit holds, a dark camera pauses, the
+# --reuse-calibration and video-file starts do not wait) plus six of a mutated scratch copy of
+# camera_settle.hpp, each predicted to turn named assertions red. Compiles only.
+# MEASURED 2026-12-09 on the 4-core box (load ~2.4, a bakeoff alongside), rc=0.
+tester 2092-settle        "bash '$T/i2092_check.sh'"
+# turnaus#2096: the board sends why each camera failed to calibrate and how its start went.
+# Pure half: the census of every recordCameraFault call in geometry_calibration.cpp (six, each
+# mapped to an approved reason), board_look's sentences, first-wins and rescue, the exact beat
+# bytes and the ULID, twice (once under OD_LOOK=frame), plus six mutated scratch copies each
+# predicted red (testers/i2096_mutations.py). Wire half: build/opendartboard against the stub,
+# four starts -- NOT_ATTEMPTED, MEASURED, REUSED and one answering a recalibration request.
+tester 2096-start         "bash '$T/i2096_check.sh'"
 
 # ---- which of them this run is about ---------------------------------------------------
 WANTED=("$@")

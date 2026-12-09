@@ -561,6 +561,12 @@ namespace camera
         // The default is false, so an implementation that has no files to run out of
         // inherits the behaviour it has today.
         virtual bool footageEnded() const { return false; }
+
+        // turnaus#2092: whether this camera is a video FILE. A file has no exposure to
+        // settle, and the settle wait (camera_settle.hpp) does not read one ahead of the
+        // calibration window. The default is false: an implementation with no files has
+        // only devices.
+        virtual bool isFile(size_t) const { return false; }
     };
 
     // The platform's implementation, chosen at build time.

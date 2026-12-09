@@ -3,6 +3,7 @@
 #include "utils/cache.hpp"
 #include "utils/geometry_fault.hpp"
 #include "utils/recalibration.hpp"
+#include "utils/start_report.hpp"
 #include "utils/debug.hpp"
 #include "utils/signals.hpp"
 #include "utils/logging.hpp"
@@ -465,7 +466,14 @@ int main(int argc, char **argv)
                                                         : ""));
     cache::geometry::allowReuse(false);
     turnaus->rememberRecalibration(recalibrating.reference);
+    start_report::answers(recalibrating.reference); // turnaus#2096: the beat's startRequest
   }
+  // turnaus#2096: this start's ULID, made before the first beat so every beat of the run
+  // carries the same one, and logged once so a log can be matched to what the server kept.
+  log_info("START " + start_report::start() + (recalibrating.reference.empty()
+                                                   ? string("")
+                                                   : " answers recalibration request " + recalibrating.reference) +
+           " (turnaus#2096)");
   turnaus->start();
   TurnausClient *turnaus_view = turnaus.get(); // owned by the Scorer from here to the end of main
 

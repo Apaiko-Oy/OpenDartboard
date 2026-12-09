@@ -139,8 +139,9 @@ for start in r22-dev r22-open; do
   run_arm $start $R22 first "$PINREPS" "${envs[@]}" OD_LOOK_SEAL=first
   run_arm $start $R22 once  "$PINREPS" "${envs[@]}" OD_CALIBRATION_LOOKS=once
 done
-run_arm r22-dev-12 $R22 tree  1 OD_LOOK_BUDGET=12
-run_arm r22-dev-12 $R22 first 1 OD_LOOK_BUDGET=12 OD_LOOK_SEAL=first
+# The OD_LOOK_BUDGET=12 runs measure the look budget, not the fit: with turnaus#2093 on, the black-and-white fit rescues the camera the pin used to leave refused, so they pin OD_GREY_FIT=off.
+run_arm r22-dev-12 $R22 tree  1 OD_LOOK_BUDGET=12 OD_GREY_FIT=off
+run_arm r22-dev-12 $R22 first 1 OD_LOOK_BUDGET=12 OD_LOOK_SEAL=first OD_GREY_FIT=off
 
 # rig-20260922 dev under OD_CALIBRATION_LOOKS=once leaves camera 3 alone -- camera 1 has a
 # dart through its bull and camera 2 needs a look -- and one camera is under the quorum

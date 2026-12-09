@@ -530,6 +530,8 @@ namespace camera
         // #1282: true only when there is at least one source, every one of them is a
         // file, and every one of them has reached its end. One device among the sources
         // makes this false for ever, which is the point: a rig does not end.
+        bool isFile(size_t i) const override { return i < is_file_.size() && is_file_[i]; }
+
         bool footageEnded() const override
         {
             if (captures_.empty())
