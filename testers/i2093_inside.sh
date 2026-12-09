@@ -19,7 +19,8 @@
 #              method on every one of the 27 (picture, light) pairs
 #   rescued    unset, every one of the 27 calibrates, by the fit (the log says so, with its
 #              match at or over the limit), with its bull within 6 px of the bull the colour
-#              method finds on the same still as it is, and the same wire bounding the 20
+#              method finds on the same still as it is (Harrows camera 2: of its best live
+#              looks, below), and the same wire bounding the 20
 #   untouched  the nine stills as they are calibrate by colour, and unset reads them byte
 #              for byte as the pin does: the fit is never run on a camera colour calibrates
 #   noboard    a still with the board painted out and one scrambled into tiles (the trial's
@@ -37,10 +38,13 @@ FAILED=0
 say() { echo "$1"; [ "$2" = ok ] || FAILED=1; }
 field() { sed -n "s/.* $2=\([^ ]*\).*/\1/p" <<< "$1" | head -1; }
 
-# name, picture, 0-based camera, bull for noboard
+# name, picture, 0-based camera, bull for noboard, the bull a rescue is held to ("-": the one
+# the colour method reads on the same still as it is). Harrows camera 2's still is the one
+# whose colour bull is not the board's: (652,229) where its best live looks and the reading
+# with the dark red set aside both put it at (646,228) (docs/rig.md, turnaus#2003).
 STILLS=(
   "harrows1 $FIX3/camera_0_background.jpg 0 698,297"
-  "harrows2 $FIX3/camera_1_background.jpg 1 0,0"
+  "harrows2 $FIX3/camera_1_background.jpg 1 0,0 646,228"
   "harrows3 $FIX3/camera_2_background.jpg 2 0,0"
   "winmau18_1 $FIX/winmau18_1.jpg 0 0,0"
   "winmau18_2 $FIX/winmau18_2.jpg 1 0,0"
@@ -141,6 +145,7 @@ for s in "${STILLS[@]}"; do
   set -- $s
   REF=$(row off "$1" asis)
   RB=$(field "$REF" bull); RW=$(field "$REF" wedge20)
+  [ -n "${5:-}" ] && RB="($5)"
   RX=$(sed -n 's/^(\([0-9-]*\),.*/\1/p' <<< "$RB"); RY=$(sed -n 's/^([0-9-]*,\([0-9-]*\))$/\1/p' <<< "$RB")
   for light in $REFUSING; do
     R=$(row unset "$1" "$light")
@@ -152,14 +157,14 @@ for s in "${STILLS[@]}"; do
        awk -v x="${BX:-0}" -v y="${BY:-0}" -v rx="${RX:-0}" -v ry="${RY:-0}" 'BEGIN { dx = x - rx; dy = y - ry; exit !(dx * dx + dy * dy <= 36) }' &&
        [ "$(field "$R" wedge20)" = "$RW" ] && [ "$(field "$R" geometryAccepted)" = 1 ]; then
       RESCUED=$((RESCUED + 1))
-      echo "     rescued $1 $light: match $M, bull $B (colour as-is $RB), wedge20=$(field "$R" wedge20), doubles $(field "$R" doubles)"
+      echo "     rescued $1 $light: match $M, bull $B (held to $RB), wedge20=$(field "$R" wedge20), doubles $(field "$R" doubles)"
     else
       say "FAIL rescued $1 $light: sees=$(field "$R" sees) match=${M:-none} bull $B against colour's $RB, wedge20=$(field "$R" wedge20) against $RW, geometryAccepted=$(field "$R" geometryAccepted)" bad
     fi
   done
 done
 if [ "$RESCUED" = 27 ]; then
-  say "OK   rescued all 27 calibrate by the black-and-white fit, each within 6 px of colour's bull and on colour's wedge 20" ok
+  say "OK   rescued all 27 calibrate by the black-and-white fit, each within 6 px of the reference bull and on colour's wedge 20" ok
 else
   say "FAIL rescued $RESCUED of 27" bad
 fi
