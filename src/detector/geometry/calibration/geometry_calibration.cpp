@@ -27,6 +27,7 @@
 #include "ring_census.hpp"
 #include "grey_fit.hpp"    // turnaus#2093
 #include "grey_rescue.hpp" // turnaus#2093
+#include "calibration_reason.hpp" // turnaus#2093: a cut-off board is not the fit's to rescue
 
 using namespace cv;
 using namespace std;
@@ -494,6 +495,21 @@ namespace geometry_calibration
     {
         if (calibration.sees_board || frame.empty() || grey_fit::asked() != grey_fit::Mode::Backup)
         {
+            return false;
+        }
+
+        // A camera the colour method refused because part of the board is outside its picture
+        // stays refused, as BOARD_CUT_OFF: the fit places a whole board's map, and a camera
+        // that cannot see the whole board cannot score every bed (turnaus#2093; 1733-rescued's
+        // cut clip, where the fit matched 0.897 with no orientation). The reason read is the one
+        // the heartbeat sends (turnaus#2096).
+        const auto said = board_sight::cameraFaults().find(cameraIdx);
+        if (said != board_sight::cameraFaults().end() &&
+            calibration_reason::ofRefusal(said->second) == calibration_reason::Reason::BoardCutOff)
+        {
+            log_info("Camera " + log_string(cameraIdx + 1) + " is not tried with the black-and-white fit: the colour "
+                     "method refused it because part of the board is outside its picture, and the fit cannot make "
+                     "a camera see the whole board (turnaus#2093)");
             return false;
         }
 
