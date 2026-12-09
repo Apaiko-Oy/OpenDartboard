@@ -16,7 +16,14 @@
 //
 //   I2093 picture=<name> light=<l> cam=<n> sees=<0|1> bull=(x,y) doubles=<w>x<h> R=<f>
 //         wires=<n> wedge20=<i> anchored=<0|1> numbersRead=<0|1> planeBuilt=<0|1>
-//         geometryAccepted=<0|1>
+//         geometryAccepted=<0|1> colourReason=<R|none> reason=<R|none> recorded=<0|1>
+//
+// turnaus#2096 at the join: `colourReason` is the reason the colour method's refusal recorded
+// (board_sight::cameraFaults() read straight after calibrateSingleCamera, mapped by
+// calibration_reason), `reason` is what the heartbeat's calibrationFailures would carry for
+// this camera once the rescue has had its turn (calibration_reason::failures over the slot as
+// geometry_detector.cpp builds it), and `recorded` whether a refusal sentence is still held
+// for the camera at the end. none = no entry.
 //
 // The pipeline's own log lines are on stdout before it, at DEBUG: which method calibrated
 // the camera and the fit's match are in those lines, in the detector's own words, and the
@@ -29,9 +36,13 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "geometry_calibration.hpp"
+#include "board_look.hpp"
 #include "board_model.hpp"
+#include "board_sight.hpp"
+#include "calibration_reason.hpp"
 #include "wire_processing.hpp"
 #include "utils.hpp"
 
@@ -142,6 +153,11 @@ int main(int argc, char **argv)
     // refuses, the one call at the final refusal (a still has no further looks to give, so
     // this picture stands for the last of them).
     DartboardCalibration calib = geometry_calibration::calibrateSingleCamera(frame, cameraIndex, false);
+    const auto colourSaid = board_sight::cameraFaults().find(cameraIndex);
+    const std::string colourReason =
+        colourSaid == board_sight::cameraFaults().end()
+            ? std::string("none")
+            : std::string(calibration_reason::word(calibration_reason::ofRefusal(colourSaid->second)));
     if (!calib.sees_board)
     {
         geometry_calibration::rescueWithGreyFit(frame, cameraIndex, calib);
@@ -152,12 +168,29 @@ int main(int argc, char **argv)
         calib.sees_board ? board_model::fitBoardToCamera(profile, calib, wire_processing::conicOfDoublesFor(calib))
                          : board_model::BoardFit();
 
+    // The slot as geometry_detector.cpp builds it for the heartbeat (turnaus#2096), for this
+    // one camera: the frame is not empty, so it is NoFrame only by board_look's verdict.
+    std::vector<calibration_reason::Slot> slots(cameraIndex + 1);
+    for (calibration_reason::Slot &other : slots)
+    {
+        other.calibrated = true; // the cameras this still does not stand for are not asked about
+    }
+    slots[cameraIndex].calibrated = calib.sees_board;
+    slots[cameraIndex].no_frame = board_look::verdict(calib.look) == board_look::Refused::NoFrame;
+    std::string reason = "none";
+    for (const calibration_reason::Failure &f : calibration_reason::failures(slots, board_sight::cameraFaults()))
+    {
+        reason = calibration_reason::word(f.reason);
+    }
+    const bool recorded = board_sight::cameraFaults().count(cameraIndex) > 0;
+
     printf("I2093 picture=%s light=%s cam=%d sees=%d bull=(%d,%d) doubles=%dx%d R=%.6f wires=%d wedge20=%d "
-           "anchored=%d numbersRead=%d planeBuilt=%d geometryAccepted=%d\n",
+           "anchored=%d numbersRead=%d planeBuilt=%d geometryAccepted=%d colourReason=%s reason=%s recorded=%d\n",
            baseNameOf(picture).c_str(), lightName.c_str(), cameraIndex + 1, calib.sees_board ? 1 : 0,
            calib.bullCenter.x, calib.bullCenter.y, (int)lround(calib.ellipses.outerDoubleEllipse.size.width),
            (int)lround(calib.ellipses.outerDoubleEllipse.size.height), calib.wires.fit_coherence,
            calib.wires.wiresDetected, calib.orientation.wedge20WireIndex, calib.orientation.anchored ? 1 : 0,
-           calib.orientation.numbersRead ? 1 : 0, fit.planeBuilt ? 1 : 0, fit.geometryAccepted ? 1 : 0);
+           calib.orientation.numbersRead ? 1 : 0, fit.planeBuilt ? 1 : 0, fit.geometryAccepted ? 1 : 0,
+           colourReason.c_str(), reason.c_str(), recorded ? 1 : 0);
     return 0;
 }

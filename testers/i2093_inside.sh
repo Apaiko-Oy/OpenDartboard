@@ -26,6 +26,10 @@
 #   noboard    a still with the board painted out and one scrambled into tiles (the trial's
 #              hard.cpp, on harrows1 and winmau22_3) stay refused unset, and the log says the
 #              fit was tried and what it matched, under the limit
+#   reasons    turnaus#2096 at the join with #2093: each of the 27 rescued had a reason recorded
+#              by its colour refusal, and ends with no calibrationFailures entry and no refusal
+#              sentence held; each noboard picture, refused by both methods, carries the colour
+#              method's reason, a named one (not OTHER)
 set -u
 
 SRC="${1:-/app}"
@@ -183,6 +187,40 @@ for s in "${STILLS[@]}"; do
       say "OK   noboard $1 $light stays refused; the fit was tried and matched $M" ok
     else
       say "FAIL noboard $1 $light: sees=$(field "$R" sees), fit line $([ -n "$LINE" ] && echo present || echo absent), match ${M:-none}" bad
+    fi
+  done
+done
+
+echo
+echo "=== reasons: what the heartbeat would say (turnaus#2096) ======================"
+CLEARED=0
+for s in "${STILLS[@]}"; do
+  set -- $s
+  for light in $REFUSING; do
+    R=$(row unset "$1" "$light")
+    if [ "$(field "$R" colourReason)" != none ] && [ -n "$(field "$R" colourReason)" ] &&
+       [ "$(field "$R" reason)" = none ] && [ "$(field "$R" recorded)" = 0 ]; then
+      CLEARED=$((CLEARED + 1))
+    else
+      say "FAIL reasons $1 $light rescued: colour said $(field "$R" colourReason), heartbeat reason $(field "$R" reason), sentence held $(field "$R" recorded)" bad
+    fi
+  done
+done
+if [ "$CLEARED" = 27 ]; then
+  say "OK   reasons all 27 rescued had a colour reason recorded and end with no calibrationFailures entry and no sentence held" ok
+else
+  say "FAIL reasons $CLEARED of 27 rescued end with no calibrationFailures entry" bad
+fi
+for s in "${STILLS[@]}"; do
+  set -- $s
+  [ "$4" = 0,0 ] && continue
+  for light in noboard scrambled; do
+    R=$(row unset "$1" "$light")
+    C=$(field "$R" colourReason)
+    if [ "$(field "$R" reason)" = "$C" ] && [ -n "$C" ] && [ "$C" != none ] && [ "$C" != OTHER ]; then
+      say "OK   reasons $1 $light refused by both methods goes out as the colour method's $C" ok
+    else
+      say "FAIL reasons $1 $light refused by both: heartbeat reason $(field "$R" reason), colour said ${C:-nothing}" bad
     fi
   done
 done
