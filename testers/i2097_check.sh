@@ -2,24 +2,26 @@
 # turnaus#2097: the launcher's artefact fetch follows a GitHub release redirect to the asset
 # host and asks that host as itself.
 #
-# WHY. On 2026-12-09 the club board (launcher 0.1.19) read "The release could not be
-# fetched: HTTP 403." at every look while curl on the same Pi fetched the same url. GitHub
-# now answers a release download with 302 to release-assets.githubusercontent.com, and
-# cpp-httplib 0.14.3 follows a redirect by COPYING the request it already sent -- the Host
-# header it wrote, `github.com`, included (ClientImpl::redirect -> detail::redirect,
-# `Request new_req = req`). The asset host refuses a request naming another site. Measured
-# against the real asset with the launcher's own transport: docs/rig.md, turnaus#2097.
+# WHY. On 2026-12-09 the club board read "The release could not be fetched: HTTP 403." at
+# every look while curl on the same Pi fetched the same url. GitHub answers a release
+# download with 302 to release-assets.githubusercontent.com and a signed Azure query. The
+# first suspicion was that httplib breaks that redirect -- by carrying `Host: github.com`
+# to the asset host, or by re-encoding the signed query. MEASURED, NOT SO: httplib 0.14.3
+# restores the request it saved before writing Host (ClientImpl::handle_request,
+# `req = req_save`), and v0.1.19's transport fetched the real v0.1.22 arm64 tarball, 200 and
+# 2,515,151 bytes, from the gate PC (docs/rig.md, turnaus#2097). This tester pins that: a
+# redirect of GitHub's shape, to another host, whose asset server refuses a foreign Host
+# and a changed query, is fetched whole by the launcher's own code.
 #
-# PREDICTION, STATED FIRST. Against testers/i2097_server.py -- a redirector on
-# 127.0.0.1 answering 302 to a GitHub-shaped signed address on ANOTHER host (127.0.0.2), and
-# an asset host there that answers 403 to any Host but its own and to a changed query --
-# through the launcher's own fetchArtefactOverHttp() and OD_UPDATE_ARTEFACT_BASE:
+# PREDICTION, STATED FIRST. Against testers/i2097_server.py -- a redirector on 127.0.0.1
+# answering 302 to a GitHub-shaped signed address on ANOTHER host (127.0.0.2), and an asset
+# host there that answers 403 to any Host but its own and to a changed query -- through the
+# launcher's own fetchArtefactOverHttp() and OD_UPDATE_ARTEFACT_BASE:
 #
 #   the tree    200, the good bytes whole, two requests: the redirector's, then the asset
 #               host's with `Host: 127.0.0.2:8972` and the signed query intact
-#   mutation    the transport hands the redirect back to httplib (set_follow_location on
-#               the artefact fetch, as 0.1.19 does): 403, and the asset host's log line
-#               names `host=127.0.0.1:8971` -- the club board's failure, by name
+#   mutation    the artefact fetch stops following redirects (#1796's bug): it reads the
+#               302 and the asset host is never asked
 #
 # One container, --network none (loopback is all it needs). It needs build/_deps for
 # nlohmann/json and cpp-httplib. It ends on `exit`, never on an `echo` (#1463).
@@ -64,15 +66,15 @@ od_run "2097-check" --network none -v "$OD_TREE_ROOT":/app:ro -w /app "$OD_IMAGE
   echo "TREE_RC=$RC"
 
   echo
-  echo "==== mutation: httplib follows the redirect (0.1.19) ===="
+  echo "==== mutation: the artefact fetch does not follow a redirect ===="
   rm -rf "$WORK/src-follow" && cp -r /app/src "$WORK/src-follow"
   FILE="$WORK/src-follow/communication/http_transport.hpp" python3 -c "
 import os
 p = os.environ[\"FILE\"]
 t = open(p, encoding=\"utf-8\").read()
-gone = \"            client.set_follow_location(false);\n\"
+gone = \"        client.set_follow_location(follow_redirects);\n\"
 assert t.count(gone) == 1, \"the mutation does not find its text exactly once\"
-open(p, \"w\", encoding=\"utf-8\").write(t.replace(gone, \"            client.set_follow_location(redirects_left > 0);\n\"))
+open(p, \"w\", encoding=\"utf-8\").write(t.replace(gone, \"        client.set_follow_location(follow_redirects && false);\n\"))
 " || { echo "MUTATION_FAILED"; exit 2; }
   run follow "$WORK/src-follow" > "$WORK/mutant-follow.out" 2>&1
   MRC=$?

@@ -133,135 +133,6 @@ namespace odhttp
 #endif
     }
 
-#ifndef _WIN32
-    namespace detail
-    {
-        /** How many redirects one artefact fetch follows before it reads the answer as it is. */
-        const int kMaxRedirects = 5;
-
-        inline bool isRedirect(int status)
-        {
-            return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
-        }
-
-        /**
-         * turnaus#2097: where a Location points, as the Url to connect to and the request
-         * target to send there VERBATIM -- path and query exactly as the server wrote them,
-         * because the query of a GitHub asset address is a signature. A Location without a
-         * scheme is a path on the same origin. False for anything else.
-         */
-        inline bool resolveLocation(const Url &from, std::string location, Url &next, std::string &target)
-        {
-            const size_t fragment = location.find('#');
-            if (fragment != std::string::npos)
-            {
-                location.erase(fragment);
-            }
-            if (location.rfind("/", 0) == 0 && location.rfind("//", 0) != 0)
-            {
-                next = from;
-                next.path_prefix.clear();
-                target = location;
-                return true;
-            }
-            const size_t scheme = location.find("://");
-            if (scheme == std::string::npos)
-            {
-                return false;
-            }
-            next = parseUrl(location);
-            const size_t slash = location.find_first_of("/?", scheme + 3);
-            target = slash == std::string::npos ? std::string("/") : location.substr(slash);
-            if (!target.empty() && target[0] == '?')
-            {
-                target = "/" + target;
-            }
-            next.path_prefix.clear();
-            return next.valid;
-        }
-
-        /**
-         * One request on the POSIX transport, and -- where redirects_left > 0 -- the
-         * redirects after it, each a FRESH request built here.
-         *
-         * turnaus#2097, MEASURED: httplib 0.14.3 follows a redirect by copying the request it
-         * already sent (ClientImpl::redirect -> detail::redirect, `Request new_req = req`),
-         * and by then write_request() has written `Host` into it. So a GitHub release
-         * download reached release-assets.githubusercontent.com saying `Host: github.com`,
-         * and that host answers 403 -- every Pi on launcher 0.1.19 read "HTTP 403" at every
-         * look while curl on the same board fetched the same url. httplib is therefore never
-         * asked to follow; a redirect is a new request on a new client, which names its own
-         * host, carries none of the caller's headers to another site, and sends the
-         * Location's target unencoded, as the server wrote it.
-         */
-        inline Response performPosix(const Url &u, const char *method, const std::string &target,
-                                     const std::string &body, const std::map<std::string, std::string> &headers,
-                                     int connect_timeout_s, int read_timeout_s, int redirects_left, bool verbatim)
-        {
-            Response r;
-            if (!u.valid)
-            {
-                r.transport_error = "malformed base url";
-                return r;
-            }
-            if (u.tls && !tlsAvailable())
-            {
-                r.transport_error = "this build has no TLS transport";
-                return r;
-            }
-            // #1798: the scheme decides the client. Under CPPHTTPLIB_OPENSSL_SUPPORT an
-            // https:// address constructs httplib's TLS client, which verifies the server
-            // against the system's certificate store; without it the https:// case was
-            // refused above and only http:// reaches here.
-            httplib::Client client((u.tls ? "https://" : "http://") + u.host + ":" + std::to_string(u.port));
-            client.set_connection_timeout(connect_timeout_s, 0);
-            client.set_read_timeout(read_timeout_s, 0);
-            client.set_write_timeout(read_timeout_s, 0);
-            client.set_keep_alive(false);
-            client.set_follow_location(false);
-            if (verbatim)
-            {
-                client.set_url_encode(false);
-            }
-            httplib::Headers h;
-            for (const auto &kv : headers)
-            {
-                h.emplace(kv.first, kv.second);
-            }
-            const bool get = std::string(method) == "GET";
-            auto res = get ? client.Get(target.c_str(), h) : client.Post(target.c_str(), h, body, "application/json");
-            if (!res)
-            {
-                r.transport_error = httplib::to_string(res.error());
-                return r;
-            }
-            if (get && redirects_left > 0 && isRedirect(res->status) && res->has_header("Location"))
-            {
-                Url next;
-                std::string next_target;
-                if (resolveLocation(u, res->get_header_value("Location"), next, next_target))
-                {
-                    if (u.tls && !next.tls)
-                    {
-                        r.transport_error = "a redirect from https to http is not followed";
-                        return r;
-                    }
-                    // No header of the caller's goes to the next host: it may be another site.
-                    return performPosix(next, "GET", next_target, std::string(), std::map<std::string, std::string>(),
-                                        connect_timeout_s, read_timeout_s, redirects_left - 1, true);
-                }
-            }
-            r.status = res->status;
-            r.body = res->body;
-            if (res->has_header("Retry-After"))
-            {
-                r.retry_after_s = atoi(res->get_header_value("Retry-After").c_str());
-            }
-            return r;
-        }
-    }
-#endif
-
     /**
      * One request. Blocks for at most connect_timeout_s + read_timeout_s and never
      * longer; it is called only from a worker thread or from a one-shot command, never
@@ -381,18 +252,44 @@ namespace odhttp
         WinHttpCloseHandle(session);
         return r;
 #else
+        // #1798: the scheme decides the client. Under CPPHTTPLIB_OPENSSL_SUPPORT an
+        // https:// address constructs httplib's TLS client, which verifies the server
+        // against the system's certificate store; without it the https:// case was
+        // refused above and only http:// reaches here.
+        httplib::Client client((u.tls ? "https://" : "http://") + u.host + ":" + std::to_string(u.port));
+        client.set_connection_timeout(connect_timeout_s, 0);
+        client.set_read_timeout(read_timeout_s, 0);
+        client.set_write_timeout(read_timeout_s, 0);
+        client.set_keep_alive(false);
         // #1796: a redirect is followed only where the caller asks, and the one caller that
         // asks is the launcher's artefact fetch. A GitHub release asset -- the url
         // release.yml signs into every manifest -- answers 302 to a signed address on
         // another host; WinHTTP follows that by default, httplib does not, so a Pi read the
         // 302's empty body and refused the download as "HTTP 302" (measured,
-        // testers/i1796_check.sh). Following it moves no trust: the artefact is held to the
-        // signed manifest's size and SHA-256 wherever it came from (ADR-0077 §6). Nothing
-        // else here follows one, so a Turnaus that answered the score push or a manifest
-        // with a redirect is still read as the status it sent. turnaus#2097: HOW it is
-        // followed is detail::performPosix's, not httplib's -- that comment says why.
-        return detail::performPosix(u, method, u.path_prefix + path, body, headers, connect_timeout_s,
-                                    read_timeout_s, follow_redirects ? detail::kMaxRedirects : 0, false);
+        // testers/i1796_check.sh, before this line). Following it moves no trust: the
+        // artefact is held to the signed manifest's size and SHA-256 wherever it came from
+        // (ADR-0077 §6). Nothing else here follows one, so a Turnaus that answered the
+        // score push or a manifest with a redirect is still read as the status it sent.
+        client.set_follow_location(follow_redirects);
+        httplib::Headers h;
+        for (const auto &kv : headers)
+        {
+            h.emplace(kv.first, kv.second);
+        }
+        auto res = std::string(method) == "GET" ? client.Get((u.path_prefix + path).c_str(), h)
+                                                : client.Post((u.path_prefix + path).c_str(), h, body, "application/json");
+        if (!res)
+        {
+            r.transport_error = httplib::to_string(res.error());
+            return r;
+        }
+        r.status = res->status;
+        r.body = res->body;
+        if (res->has_header("Retry-After"))
+        {
+            r.retry_after_s = atoi(res->get_header_value("Retry-After").c_str());
+        }
+        return r;
 #endif
     }
 

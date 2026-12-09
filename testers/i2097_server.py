@@ -12,8 +12,8 @@ THE ASSET HOST (<asset host>:<asset port>) is release-assets.githubusercontent.c
 answers 200 with the good bytes only when the request names it in `Host`; any other Host is
 a request for somebody else's site, and it answers 403 the way the real host answered the
 club board. It answers 403 too when the query is not, byte for byte, the one it signed --
-except that a `+` sent as %2B is taken, because the real host takes it (measured with curl
-on 2026-12-09: 206 either way).
+except that rscd's literal `+` sent as %2B is taken, because the real host takes it
+(measured on 2026-12-09: 206 either way with curl, 200 through v0.1.19's transport).
 
 ONE LINE PER REQUEST goes to the access log before it is answered:
   `<listener> <status> host=<Host header> <request target>`
@@ -38,6 +38,9 @@ QUERY = (
     "&response-content-type=application%2Foctet-stream"
 )
 SIGNED = ASSET_PATH + "?" + QUERY
+# What httplib 0.14.3 really sends: its encode_url writes the literal `+` in rscd as %2B.
+# The real host accepts that (curl and the v0.1.19 transport, 2026-12-09: 206 and 200).
+SIGNED_PLUS_ENCODED = SIGNED.replace("attachment%3B+", "attachment%3B%2B")
 OWN_HOST = "%s:%d" % (asset_host, asset_port)
 
 
@@ -71,7 +74,7 @@ class Assets(http.server.BaseHTTPRequestHandler):
         if host != OWN_HOST:
             record("assets", 403, host, self.path)
             answer(self, 403, b"wrong Host: this is not the site that was named\n")
-        elif self.path.replace("%2B", "+") != SIGNED:
+        elif self.path not in (SIGNED, SIGNED_PLUS_ENCODED):
             record("assets", 403, host, self.path)
             answer(self, 403, b"AuthenticationFailed: the signed query was changed\n")
         else:
