@@ -364,6 +364,7 @@ void GeometryDetector::lookAgainAtRefusedCameras()
         int looked_at = 0;
         vector<look_choice::Passed> passed;
         vector<DartboardCalibration> fits; // fits[k] is passed[k]'s calibration
+        Mat last_picture;                  // turnaus#2093: this camera's last look
     };
     const int selection = std::min(kFurtherLooks, budget);
     const bool first_wins = firstLookWins();
@@ -423,6 +424,7 @@ void GeometryDetector::lookAgainAtRefusedCameras()
             }
 
             w.looked_at++;
+            w.last_picture = images[i]; // turnaus#2093: what the fit is given if every look refuses
             // `ARepeat`: this camera's refusal was said out loud once already, on the
             // averaged frame, and saying it again is the only thing a further look can
             // add that nobody wants. The sentence itself is unchanged and is still
@@ -491,6 +493,19 @@ void GeometryDetector::lookAgainAtRefusedCameras()
                                    "goes to the earliest look; look:R " + every + ")") +
                  ", so the averaged frame was a worse "
                  "reading than this one and not a camera that cannot be scored with (#1456)");
+    }
+
+    // turnaus#2093: THE FINAL REFUSAL. A camera every look refused is tried once with the
+    // black-and-white fit, on its last look (geometry_calibration::rescueWithGreyFit), and is
+    // the fit's at a match of OD_GREY_FIT_MIN or more. A camera a look calibrated never gets
+    // here, so a board the colour method calibrates is measured as it always was.
+    for (const Watched &w : watched)
+    {
+        if (std::find(still_refused.begin(), still_refused.end(), w.camera) != still_refused.end() &&
+            geometry_calibration::rescueWithGreyFit(w.last_picture, (int)w.camera, calibrations[w.camera]))
+        {
+            still_refused.erase(std::find(still_refused.begin(), still_refused.end(), w.camera));
+        }
     }
 
     vector<int> rescued;

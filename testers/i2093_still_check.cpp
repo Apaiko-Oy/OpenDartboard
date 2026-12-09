@@ -10,7 +10,9 @@
 //           scrambled the trial's hard.cpp: the picture cut into 80 px tiles and shuffled
 //
 // It hands the picture to geometry_calibration::calibrateSingleCamera -- the function the
-// detector calls on its averaged frame -- and prints, in one row a harness can read:
+// detector calls on its averaged frame and on every further look -- and, if that refuses, to
+// geometry_calibration::rescueWithGreyFit, the call at a camera's final refusal; and prints,
+// in one row a harness can read:
 //
 //   I2093 picture=<name> light=<l> cam=<n> sees=<0|1> bull=(x,y) doubles=<w>x<h> R=<f>
 //         wires=<n> wedge20=<i> anchored=<0|1> numbersRead=<0|1> planeBuilt=<0|1>
@@ -136,7 +138,14 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    // What the detector does with one camera: the colour method on the picture, and, where it
+    // refuses, the one call at the final refusal (a still has no further looks to give, so
+    // this picture stands for the last of them).
     DartboardCalibration calib = geometry_calibration::calibrateSingleCamera(frame, cameraIndex, false);
+    if (!calib.sees_board)
+    {
+        geometry_calibration::rescueWithGreyFit(frame, cameraIndex, calib);
+    }
 
     const board_model::BoardProfile profile = board_model::profileFromSpec(perspective_processing::DartboardSpec());
     const board_model::BoardFit fit =

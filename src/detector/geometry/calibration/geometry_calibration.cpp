@@ -482,43 +482,37 @@ namespace geometry_calibration
             return calibration;
         }
 
-        // What the fault record held before the colour method read this camera: a refusal
-        // the fit overturns must not leave its sentence about a camera that is scoring.
-        const string boardFaultBefore = board_sight::faultDetail();
-        const map<int, string> cameraFaultsBefore = board_sight::cameraFaults();
-
         const DartboardCalibration colour = calibrateByColour(frame, cameraIdx, debugMode, voice);
         if (colour.sees_board)
         {
             greyFitted().erase(cameraIdx);
-            return colour;
         }
-        // A further look is not given the fit: the fit is seconds a camera on a PC and the
-        // looks are up to thirty-one, and light that refuses the colour method on the first
-        // picture refuses it on the thirty-first. The first refusal of a camera is the one
-        // that is news, and the one the fit is tried on.
-        if (frame.empty() || greyFit == grey_fit::Mode::Off || voice != RefusalIs::News)
+        return colour;
+    }
+
+    bool rescueWithGreyFit(const Mat &frame, int cameraIdx, DartboardCalibration &calibration)
+    {
+        if (calibration.sees_board || frame.empty() || grey_fit::asked() != grey_fit::Mode::Backup)
         {
-            return colour;
+            return false;
         }
 
         // [===THE BLACK-AND-WHITE FIT===] turnaus#2093. The colour method has refused this
-        // camera for good, in its own words above. One call, and the refusal stands unless
-        // the fit clears the limit.
+        // camera for good, in its own words, on the averaged frame and on every further look.
+        // One call, and the refusal stands unless the fit clears the limit.
         grey_fit::Fit fit;
-        const DartboardCalibration grey = calibrateByGreyFit(frame, cameraIdx, debugMode, colour, fit);
+        const DartboardCalibration grey = calibrateByGreyFit(frame, cameraIdx, false, calibration, fit);
         if (!grey.sees_board)
         {
             log_info("Camera " + log_string(cameraIdx + 1) + " was tried with the black-and-white fit and stays "
                      "refused for the reason above (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
                      (grey.wires.isValid ? string("") : string("; its wires are not a board's twenty")));
-            return colour;
+            return false;
         }
 
-        board_sight::faultDetail() = boardFaultBefore;
-        board_sight::cameraFaults() = cameraFaultsBefore;
-        // turnaus#2096: a camera rescued here is calibrated, so a reason code recorded for
-        // it by the colour method's refusal is cleared here, beside the fault record above.
+        // The colour method's fault for this camera is no longer true of it: it is scoring.
+        // turnaus#2096: a reason code recorded for it by that refusal is cleared here too.
+        board_sight::cameraFaults().erase(cameraIdx);
         greyFitted().insert(cameraIdx);
         log_info("Camera " + log_string(cameraIdx + 1) + " calibrated by the black-and-white fit, the colour "
                  "method having refused it (turnaus#2093): " + log_string_src(greyFitSentence(grey, fit)) +
@@ -532,7 +526,8 @@ namespace geometry_calibration
                 board_model::fitBoardToCamera(profile, grey, wire_processing::conicOfDoublesFor(grey));
             log_info("Camera " + log_string(cameraIdx + 1) + " " + log_string_src(boardFit.story));
         }
-        return grey;
+        calibration = grey;
+        return true;
     }
 
     static DartboardCalibration calibrateAsKeyed(const Mat &frame, int cameraIdx, bool debugMode, RefusalIs voice,
