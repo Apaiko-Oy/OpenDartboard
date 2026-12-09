@@ -222,8 +222,13 @@ namespace grey_fit
             return sum / 5;
         }
 
-        /** Nelder-Mead over the eight numbers, maximising the match; `best` is moved to the best vertex. */
-        inline double simplex(const cv::Mat &g, P &best, double step, int iterations)
+        /**
+         * Nelder-Mead over the eight numbers, maximising the match; `best` is moved to the best
+         * vertex. turnaus#2094: a raised `stop` ends it at the next iteration; the caller then
+         * throws the answer away.
+         */
+        inline double simplex(const cv::Mat &g, P &best, double step, int iterations,
+                              const std::atomic<bool> *stop = nullptr)
         {
             const int N = 8;
             const double size = 0.5 * (std::hypot(best[2], best[4]) + std::hypot(best[3], best[5]));
@@ -238,6 +243,10 @@ namespace grey_fit
             auto less = [](const std::pair<double, P> &a, const std::pair<double, P> &b) { return a.first < b.first; };
             for (int it = 0; it < iterations; it++)
             {
+                if (stop != nullptr && stop->load(std::memory_order_relaxed))
+                {
+                    break;
+                }
                 std::sort(s.begin(), s.end(), less);
                 if (s[N].first - s[0].first < 1e-7)
                 {
@@ -440,7 +449,7 @@ namespace grey_fit
                             }
                             P h = {c.x, c.y, a * std::cos(t), -a * std::sin(t), a * f * std::sin(t), a * f * std::cos(t),
                                    q * std::sin(t), q * std::cos(t)};
-                            const double s = simplex(wide, h, 0.12, 120);
+                            const double s = simplex(wide, h, 0.12, 120, stop);
                             found.push_back({s, h});
                         }
                     }
@@ -459,10 +468,15 @@ namespace grey_fit
                 return out;
             }
             P p = found[i].second;
-            simplex(wide, p, 0.06, 400);
-            simplex(mid, p, 0.03, 500);
-            simplex(fine, p, 0.01, 500);
-            const double s = simplex(fine, p, 0.01, 500);
+            simplex(wide, p, 0.06, 400, stop);
+            simplex(mid, p, 0.03, 500, stop);
+            simplex(fine, p, 0.01, 500, stop);
+            const double s = simplex(fine, p, 0.01, 500, stop);
+            if (stopping())
+            {
+                out.stopped = true;
+                return out;
+            }
             if (s > best)
             {
                 best = s;
