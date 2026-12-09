@@ -4738,17 +4738,18 @@ It does not run on a cached start (`--reuse-calibration` looks at no board), und
 
 | | with the check | `OD_GREY_CHECK=off` |
 |---|---|---|
-| rig-20260918, the whole clip, wall | 47.1 s | 46.6 s |
+| rig-20260918, the whole clip, wall | 47.1, 48.8 s | 46.6, 45.1 s |
 | the same, median `Processing` of the SCORE lines | 57 ms | 56 ms |
 | the same, SCORE lines | 26 | 26, identical byte for byte |
-| a start that stops after one cycle, wall | 12.3..14.1 s | 9.2..10.7 s |
+| a start that stops after one cycle, wall | 9.1 s | 10.3 s |
 
 The fit took **27.5..29.6 s per camera**, so about 85 s for the three. It took the same time
 while the replay loop ran flat out beside it (29.2..31.2 s for camera 1) as while the board
-was idle, so on two cores the check and the loop do not compete. The one-cycle start takes
-2-5 s longer. That is the stop reaching the thread and the join, at the end of the run;
-start-up is not longer. That figure was measured before the stop reached the bull vote, and
-the gate below re-measures it.
+was idle, so on two cores the check and the loop do not compete. A start that stops straight
+after its seal is no longer than under the pin: before the stop was read inside the fit's bull
+vote it was 2-5 s longer (12.3..14.1 s against 9.2..10.7 s), all of it the wait for the vote
+to end. Start-up itself is not touched: everything the check does happens after `GEOMETRY
+SEALED`.
 
 The three cameras on rig-20260918: bulls 0.7, 1.1 and 2.5 px apart, doubles rings 9.0, 6.7
 and 8.9 px apart on average (12.0, 9.2, 12.8 at most), matches 0.965..0.967. The fit's
