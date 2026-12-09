@@ -117,6 +117,11 @@ count() {
   python3 -c "
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+# turnaus#2096's five optional fields ride on every beat and are 2096-start's to measure;
+# this phase asks about the shape around them, so they are set aside here and nothing else is.
+later = {'start', 'startRequest', 'calibration', 'calibrationMs', 'calibrationFailures'}
+for r in rows:
+    r['keys'] = ','.join(k for k in r['keys'].split(',') if k not in later)
 printed, shape = sys.argv[2], sys.argv[3]
 refused = sum(r['event'] != 'beat' for r in rows)
 wrong = sum(r['raw'] != printed or r['kept'] != printed for r in rows)

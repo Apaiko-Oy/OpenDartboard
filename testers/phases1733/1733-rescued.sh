@@ -78,7 +78,9 @@ for n, line in enumerate(open(sys.argv[1])):
     try: r = json.loads(line)
     except ValueError: continue
     if r.get('event') in ('beat', 'beat_refused'):
-        print(r.get('condition', ''), ','.join(r.get('body_keys') or []))
+        # turnaus#2096's optional fields are 2096-start's to measure, not this phase's shape.
+        later = {'start', 'startRequest', 'calibration', 'calibrationMs', 'calibrationFailures'}
+        print(r.get('condition', ''), ','.join(k for k in (r.get('body_keys') or []) if k not in later))
 " "$TRANSCRIPT" "$1" "$2"
 }
 
