@@ -1374,9 +1374,10 @@ tester 1929-recalibrate   "bash '$T/i1929_check.sh'"
 # takes the picture it calibrates from. One compile of the tree on synthetic pictures and a
 # synthetic 33 ms clock (a steady camera settles on its first 15 frames, a camera ramping its
 # exposure or its white balance is waited for, the limit holds, a dark camera pauses, the
-# --reuse-calibration and video-file starts do not wait) plus six of a mutated scratch copy of
-# camera_settle.hpp, each predicted to turn named assertions red. Compiles only.
-# MEASURED 2026-12-09 on the 4-core box (load ~2.4, a bakeoff alongside), rc=0.
+# --reuse-calibration and video-file starts do not wait; turnaus#2099: a steady picture saturated
+# on every colour is not settled) plus eight of a mutated scratch copy of camera_settle.hpp,
+# each predicted to turn named assertions red. Compiles only.
+# MEASURED 2026-12-10 on the 4-core box (load ~1.4), rc=0, 56 s.
 tester 2092-settle        "bash '$T/i2092_check.sh'"
 # turnaus#2096: the board sends why each camera failed to calibrate and how its start went.
 # Pure half: the census of every recordCameraFault call in geometry_calibration.cpp (six, each
