@@ -4519,12 +4519,12 @@ they rescued five of the six refused cameras on their first look.
 
 **The wait.** Between the cameras opening and `readAveraged(30)`, `scorer.cpp` reads frames
 and watches each camera's mean blue, green and red (`src/utils/camera_settle.hpp`). A camera
-has settled when, over its last 15 frames, each of the three means stayed within 3 levels of
-255. Brightness is all three moving together and white balance is one moving against the
+has settled when, over its last 15 frames, each of the three means stayed within a band of 3
+levels (of the 0..255 range) and the picture is not saturated (turnaus#2099, below). Brightness is all three moving together and white balance is one moving against the
 others, so one test covers both. The wait ends when every camera has settled or when
 `OD_SETTLE_MS` (default **10000**) has passed. One line per camera:
 
-    SETTLE: camera 1 settled after 1834 ms and 56 frames -- the mean blue, green and red of its picture each stayed within 3.0 of 255 over its last 15 frames, ...
+    SETTLE: camera 1 settled after 1834 ms and 56 frames -- the mean blue, green and red of its picture (91.2, 110.4 and 100.0 of 255) each stayed within a band of 3.0 levels over its last 15 frames and are not saturated, ...
     SETTLE: camera 2 hit the 10000 ms limit (OD_SETTLE_MS) after 10012 ms and 300 frames still changing -- over its last 15 frames one colour's mean moved by 7.4 of 255 ...
 
 The 15 frames and the 3 levels are chosen, not measured on the rig. A camera that never
@@ -4544,6 +4544,8 @@ calibrated on as it is, which is the board before this change.
 `testers/i2092_check.sh` (`2092-settle`) holds the rule on synthetic pictures and a 33 ms
 synthetic clock, with six mutations each red as predicted (no wait: 11 FAILs; band ignored:
 6; colour blind: 1; limit ignored: 6; `--reuse-calibration` waits: 1; a dark camera spins: 1).
+Since #2099 the tester holds the saturated cases too, so those counts are 20, 8, 1, 8, 1, 1,
+plus #2099's two.
 **Measured 2026-12-09 (1555-bakeoff, OD_WINDOW_UNIT=cycles):** a810322 82/86 r18+r22 and
 143..149/158 pooled; this branch (#2092 and #2096 together) the same, and the 2,329 SCORE,
 refusal, LOOK AGAIN, CAMERAS and GEOMETRY SEALED lines of the seven replays differ in nothing
@@ -4551,6 +4553,34 @@ but `Processing: N ms`, with all seven census files identical. Every replay logs
 `SETTLE: not waiting ... a video file`. What it cannot show is that waiting fixes the club's starts. The next start's `SETTLE:` lines
 are the first measurement: how long the rig's cameras take to settle, and whether the
 averaged frame then passes.
+
+### A saturated picture is not settled (turnaus#2099)
+
+The club board's start of 2026-12-10 18:14 logged all three cameras `settled after 1247 ms and
+15 frames -- ... each stayed within 3.0 of 255`. That line was read as a mean of 255, a white
+picture. **It is not what the line said**: `3.0 of 255` was the band, `kSteadyBand`, and the
+means were never printed, so whether those pictures were white is not known. 15 frames in
+1247 ms is a camera steady from its first frame at about 12 fps.
+
+What the line could not rule out is now ruled out by the rule. A picture whose mean blue,
+green and red are **all** at or above 250, or all at or below 5, is a camera that has not set
+its exposure: steady because there is nothing in it to move. Such a camera is not settled
+however still it holds; the wait goes on until its picture is steady and not saturated, or
+until `OD_SETTLE_MS`. It says so once, the first time:
+
+    SETTLE: camera 1 is steady but saturated after 495 ms -- the mean blue, green and red of its picture are 255.0, 255.0 and 255.0, every one at or above 250.0, which is a camera that has not set its exposure yet; waiting for the saturated picture to clear (turnaus#2099)
+
+and, if the limit comes first, `hit the 10000 ms limit (OD_SETTLE_MS) after ... still
+saturated`, then calibrates on it as before. "Every colour" is deliberate: red alone at the
+top is a colour cast, which the band already judges. The settled line now prints the means
+it settled on. 250 and 5 are chosen, not measured. The timeout, `OD_SETTLE_MS=0`,
+`--reuse-calibration` and video files are unchanged.
+
+`2092-settle` gains a camera white (and one black) for 1.5 s then 120, which must settle at
+1980 ms, a full window of its normal picture; one white for ever, which must hit the limit
+and say it is still saturated; and a red-only 252 control. Two mutations: **saturation
+ignored**, which is #2092's rule exactly, 8 FAILs (the white camera settles at 495 ms); **any
+colour**, 1 FAIL (`cast:`).
 
 ## Why each camera failed, on the heartbeat (turnaus#2096)
 

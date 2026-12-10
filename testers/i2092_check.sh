@@ -7,18 +7,23 @@
 #
 #   1. the tree           i2092_settle_check -- must pass whole
 #   2. no wait            the wait reads nothing, the board before #2092 -- PREDICTION:
-#                         exactly 11 FAILs, steady: 2, ramp: 2, colour: 1, mixed: 2,
-#                         limit: 2, dark: 2
+#                         exactly 20 FAILs, steady: 2, ramp: 2, colour: 1, mixed: 2,
+#                         limit: 2, dark: 2, saturated: 8, cast: 1
 #   3. band ignored       a camera settles on its first full window whatever it did in it --
-#                         PREDICTION: exactly 6 FAILs, ramp: 2, colour: 1, mixed: 1, limit: 2
+#                         PREDICTION: exactly 8 FAILs, ramp: 2, colour: 1, mixed: 1, limit: 2,
+#                         saturated: 2
 #   4. colour blind       only the green mean is watched, so white balance moving under a
 #                         held brightness is not seen -- PREDICTION: exactly 1 FAIL, colour:
-#   5. limit ignored      OD_SETTLE_MS is never reached -- PREDICTION: exactly 6 FAILs,
-#                         limit: 3, dark: 2, zero: 1
+#   5. limit ignored      OD_SETTLE_MS is never reached -- PREDICTION: exactly 8 FAILs,
+#                         limit: 3, dark: 2, zero: 1, saturated: 2
 #   6. reuse waits        --reuse-calibration is not a reason not to wait -- PREDICTION:
 #                         exactly 1 FAIL, skip:
 #   7. spins              a cycle with no picture does not pause -- PREDICTION: exactly 1
 #                         FAIL, dark:
+#   8. saturation ignored turnaus#2099: a steady saturated picture settles, which is #2092's
+#                         rule exactly -- PREDICTION: exactly 8 FAILs, saturated:
+#   9. any colour         a picture is saturated when ANY colour's mean is at the top, not
+#                         every one -- PREDICTION: exactly 1 FAIL, cast:
 #
 # Compiles only: no detector binary and no build/_deps.
 # The script ends on `exit`, never on an `echo`: #1463, #1479.
@@ -78,11 +83,11 @@ PY
   run_mutation no_wait "$HDR" \
     "if (everyone || now - began >= limit_ms)" \
     "if (true)" \
-    11 "steady:=2" "ramp:=2" "colour:=1" "mixed:=2" "limit:=2" "dark:=2" || BAD=1
+    20 "steady:=2" "ramp:=2" "colour:=1" "mixed:=2" "limit:=2" "dark:=2" "saturated:=8" "cast:=1" || BAD=1
   run_mutation band_ignored "$HDR" \
     "spread() <= kSteadyBand" \
     "true" \
-    6 "ramp:=2" "colour:=1" "mixed:=1" "limit:=2" || BAD=1
+    8 "ramp:=2" "colour:=1" "mixed:=1" "limit:=2" "saturated:=2" || BAD=1
   run_mutation colour_blind "$HDR" \
     "return std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});" \
     "return hi[1] - lo[1];" \
@@ -90,7 +95,7 @@ PY
   run_mutation limit_ignored "$HDR" \
     "if (everyone || now - began >= limit_ms)" \
     "if (everyone)" \
-    6 "limit:=3" "dark:=2" "zero:=1" || BAD=1
+    8 "limit:=3" "dark:=2" "zero:=1" "saturated:=2" || BAD=1
   run_mutation reuse_waits "$HDR" \
     "        if (reusing)" \
     "        if (false)" \
@@ -99,8 +104,16 @@ PY
     "if (!any && pause)" \
     "if (false)" \
     1 "dark:=1" || BAD=1
+  run_mutation saturation_ignored "$HDR" \
+    "if (saturated(last_.back()))" \
+    "if (false)" \
+    8 "saturated:=8" || BAD=1
+  run_mutation any_colour "$HDR" \
+    "(m.b >= kSaturatedHigh && m.g >= kSaturatedHigh && m.r >= kSaturatedHigh)" \
+    "(m.b >= kSaturatedHigh || m.g >= kSaturatedHigh || m.r >= kSaturatedHigh)" \
+    1 "cast:=1" || BAD=1
   [ $BAD -eq 0 ] || exit 1
-  echo "ALL SEVEN HELD"
+  echo "ALL NINE HELD"
   exit 0
 '
 exit $?
