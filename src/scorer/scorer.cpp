@@ -72,7 +72,9 @@ namespace
             { return (long)chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - began).count(); },
             limit.ms,
             []
-            { this_thread::sleep_for(chrono::milliseconds(30)); });
+            { this_thread::sleep_for(chrono::milliseconds(30)); },
+            [](size_t i, const camera_settle::Means &m, long at_ms)
+            { log_info(camera_settle::saturatedSentence((int)i + 1, m, at_ms)); }); // turnaus#2099
         for (size_t i = 0; i < outcomes.size(); i++)
         {
             const string line = camera_settle::sentence((int)i + 1, outcomes[i], limit.ms);

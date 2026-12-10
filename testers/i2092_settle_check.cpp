@@ -21,6 +21,14 @@
 //   skip:    --reuse-calibration (with a cache), a video file and OD_SETTLE_MS=0 each say
 //            why there is no wait; a live board with the default waits
 //   line:    the per-camera line says the time, settled or the limit, and names OD_SETTLE_MS
+//   saturated: (turnaus#2099) a camera whose picture is white all over (every mean 255) for
+//            1.5 s and then 120 is NOT settled on the white -- it is waited for until a steady
+//            window of the normal picture; the same for black (every mean 0); the wait says
+//            once, per camera, that it is waiting for a saturated picture to clear; a camera
+//            white for ever hits the limit and its line says it is still saturated. Red with
+//            #2092's rule, which settled the white camera at 495 ms.
+//   cast:    (turnaus#2099) a picture whose red ALONE sits at 252 is not saturated, and
+//            settles on its first window like any steady camera
 //
 //   compiled by i2092_check.sh against the tree and against mutated scratch copies.
 
@@ -136,6 +144,16 @@ static Camera flickeringCamera()
     };
 }
 
+// turnaus#2099: every colour's mean at `level` for the first 45 frames (1.5 s), then 120.
+static Camera saturatedThenNormalCamera(double level)
+{
+    return [level](int f)
+    {
+        const double v = f < 45 ? level : 120.0;
+        return cv::Scalar(v, v, v);
+    };
+}
+
 static Camera darkCamera()
 {
     return [](int) { return cv::Scalar(-1, -1, -1); };
@@ -231,6 +249,81 @@ int main()
                                                  " reads)");
     }
 
+    // ---- saturated (turnaus#2099) ----------------------------------------------------
+    {
+        Rig rig;
+        rig.cameras = {saturatedThenNormalCamera(255.0), saturatedThenNormalCamera(0.0), steadyCamera()};
+        std::vector<int> told(3, 0);
+        std::vector<Means> toldMeans(3);
+        auto read = [&rig]()
+        {
+            std::vector<cv::Mat> out;
+            for (const Camera &c : rig.cameras)
+            {
+                out.push_back(picture(rig.reads >= 2000 ? cv::Scalar(100, 100, 100) : c(rig.frame)));
+            }
+            rig.frame++;
+            rig.reads++;
+            rig.clock += 33;
+            return out;
+        };
+        const std::vector<Outcome> o = waitForCameras(
+            3, read, [&rig]() { return rig.clock; }, 10000, [&rig]() { rig.clock += 30; },
+            [&told, &toldMeans](size_t i, const Means &m, long)
+            {
+                told[i]++;
+                toldMeans[i] = m;
+            });
+        // Frame 45 is the first normal one, read at 46 * 33 ms; a window of 15 normal frames
+        // ends on frame 59, read at 60 * 33 = 1980 ms.
+        const long want = 33L * (45 + kSteadyFrames);
+        say(o[0].settled && o[0].waited_ms == want,
+            "saturated: a camera white all over for 1.5 s is waited for until " + std::to_string(want) +
+                " ms, a full window of its normal picture: got " + std::to_string(o[0].waited_ms) + " ms, settled " +
+                (o[0].settled ? "yes" : "no"));
+        say(o[1].settled && o[1].waited_ms == want,
+            "saturated: a camera black all over for 1.5 s is waited for the same: got " +
+                std::to_string(o[1].waited_ms) + " ms");
+        say(!o[0].saturated && o[0].means.b == 120.0, "saturated: what the white camera settled on is its normal "
+                                                      "picture, means " + meansText(o[0].means));
+        say(told[0] == 1 && told[1] == 1 && told[2] == 0,
+            "saturated: the wait says once per saturated camera that it is waiting, and never for the steady "
+            "one: told " + std::to_string(told[0]) + ", " + std::to_string(told[1]) + ", " +
+                std::to_string(told[2]));
+        say(toldMeans[0].b == 255.0 && toldMeans[1].b == 0.0,
+            "saturated: it is told the saturated means, " + meansText(toldMeans[0]) + " and " +
+                meansText(toldMeans[1]));
+        const std::string line = saturatedSentence(1, toldMeans[0], 495);
+        std::cout << "     " << line << std::endl;
+        say(contains(line, "SETTLE: camera 1 is steady but saturated") && contains(line, "255.0, 255.0 and 255.0") &&
+                contains(line, "waiting for the saturated picture to clear") && contains(line, "at or above 250.0"),
+            "saturated: the line says it is waiting for a saturated picture to clear, with the means");
+        const std::string dark = saturatedSentence(2, toldMeans[1], 495);
+        say(contains(dark, "at or below 5.0"), "saturated: a black picture is said to be at the bottom");
+    }
+    {
+        Rig rig;
+        rig.cameras = {[](int) { return cv::Scalar(255, 255, 255); }};
+        const std::vector<Outcome> o = wait(rig, 3000);
+        const std::string line = sentence(1, o[0], 3000);
+        std::cout << "     " << line << std::endl;
+        say(!o[0].settled && o[0].saturated && o[0].waited_ms >= 3000 && o[0].waited_ms < 3000 + 33,
+            "saturated: a camera white for ever hits the limit unsettled after " + std::to_string(o[0].waited_ms) +
+                " ms");
+        say(contains(line, "hit the 3000 ms limit") && contains(line, "still saturated"),
+            "saturated: its line says it is still saturated");
+    }
+
+    // ---- cast (turnaus#2099) ----------------------------------------------------------
+    {
+        Rig rig;
+        rig.cameras = {[](int) { return cv::Scalar(100, 100, 252); }};
+        const std::vector<Outcome> o = wait(rig, 10000);
+        say(o[0].settled && o[0].waited_ms == 33L * kSteadyFrames,
+            "cast: a picture whose red alone is 252 is not saturated and settles on its first window: " +
+                std::to_string(o[0].waited_ms) + " ms");
+    }
+
     // ---- parse ------------------------------------------------------------------------
     {
         const Limit unset = limitFrom(nullptr);
@@ -270,6 +363,7 @@ int main()
         settled.settled = true;
         settled.waited_ms = 1834;
         settled.frames = 56;
+        settled.means = Means{91.2, 110.4, 100.0};
         Outcome late;
         late.waited_ms = 10012;
         late.frames = 300;
@@ -281,6 +375,8 @@ int main()
         const std::string c = sentence(3, dark, 10000);
         std::cout << "     " << a << "\n     " << b << "\n     " << c << std::endl;
         say(contains(a, "SETTLE: camera 1 settled after 1834 ms"), "line: a settled camera says how long");
+        say(contains(a, "(91.2, 110.4 and 100.0 of 255)") && contains(a, "band of 3.0 levels"),
+            "line: a settled camera says the means it settled on, so a band is not read as a mean (turnaus#2099)");
         say(contains(b, "SETTLE: camera 2 hit the 10000 ms limit (OD_SETTLE_MS) after 10012 ms") &&
                 contains(b, "moved by 7.4"),
             "line: a camera at the limit says so, how long, and by how much it still moved");

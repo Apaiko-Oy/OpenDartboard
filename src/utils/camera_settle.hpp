@@ -26,6 +26,16 @@
 // bounded either way, so a camera that never reads as steady (a flickering lamp beating
 // against the frame rate, say) costs the limit and is then calibrated on as it is.
 //
+// SATURATED IS NOT SETTLED (turnaus#2099). A picture whose mean blue, green and red are ALL at
+// or above kSaturatedHigh -- or all at or below kSaturatedLow -- is a camera that has not yet
+// set its exposure: white (or black) all over, and as steady as a picture can be, because
+// there is nothing in it to move. Such a camera is not settled however still it holds; it is
+// waited for until its picture is steady AND not saturated, or until the limit. "Every
+// colour" is deliberate: a picture whose red alone sits near the top is a colour cast (#2092's
+// own subject), and the band already says whether it is still moving. The first time a
+// camera's window is steady but saturated, the wait says so once (`onSaturated`). 250 and 5
+// are chosen, not measured: no start kept its frames.
+//
 // THE LIMIT. OD_SETTLE_MS, default 10000. `0` is the pre-#2092 board: no wait at all,
 // which is this file's falsifier and a pin for anybody who wants the old start back. A
 // value that is not a whole number of milliseconds is no pin, said once at WARN.
@@ -50,6 +60,8 @@ namespace camera_settle
     constexpr long kDefaultLimitMs = 10000;
     constexpr int kSteadyFrames = 15;   // half a second at the rig's 30 fps
     constexpr double kSteadyBand = 3.0; // levels of 255, per colour mean
+    constexpr double kSaturatedHigh = 250.0; // turnaus#2099: every colour's mean at or above
+    constexpr double kSaturatedLow = 5.0;    // ... or every colour's mean at or below
 
     /** The mean blue, green and red of one picture. A grey picture is the same three times. */
     struct Means
@@ -58,6 +70,13 @@ namespace camera_settle
         double g = 0.0;
         double r = 0.0;
     };
+
+    /** turnaus#2099: white or black all over -- every colour's mean at the top, or at the bottom. */
+    inline bool saturated(const Means &m)
+    {
+        return (m.b >= kSaturatedHigh && m.g >= kSaturatedHigh && m.r >= kSaturatedHigh) ||
+               (m.b <= kSaturatedLow && m.g <= kSaturatedLow && m.r <= kSaturatedLow);
+    }
 
     inline Means meansOf(const cv::Mat &image)
     {
@@ -153,9 +172,23 @@ namespace camera_settle
             }
             if (settled_at_ms_ < 0 && (int)last_.size() == kSteadyFrames && spread() <= kSteadyBand)
             {
-                settled_at_ms_ = at_ms;
+                if (saturated(last_.back()))
+                {
+                    held_saturated_ = true;
+                }
+                else
+                {
+                    settled_at_ms_ = at_ms;
+                }
             }
         }
+
+        /** The latest picture's means; zero with none. */
+        Means latest() const { return last_.empty() ? Means{} : last_.back(); }
+        /** Whether the latest picture is saturated (turnaus#2099). */
+        bool saturatedNow() const { return !last_.empty() && saturated(last_.back()); }
+        /** Whether it has ever held steady while saturated, which is a wait #2092 would have ended. */
+        bool heldSaturated() const { return held_saturated_; }
 
         bool settled() const { return settled_at_ms_ >= 0; }
         long settledAtMs() const { return settled_at_ms_; }
@@ -186,6 +219,7 @@ namespace camera_settle
         std::vector<Means> last_;
         int frames_ = 0;
         long settled_at_ms_ = -1;
+        bool held_saturated_ = false;
     };
 
     /** What one camera's wait came to. */
@@ -195,6 +229,8 @@ namespace camera_settle
         long waited_ms = 0; // from the start of the wait to the frame it settled on, or to the limit
         int frames = 0;     // pictures it gave while it was waited for
         double spread = 0.0;
+        Means means;            // the last picture it gave (turnaus#2099)
+        bool saturated = false; // that picture was saturated (turnaus#2099)
     };
 
     /**
@@ -203,10 +239,13 @@ namespace camera_settle
      * camera gave a picture, so a board whose cameras have gone quiet sleeps rather than
      * spins. Ends when every camera has settled or when `limit_ms` has passed since the first
      * read, whichever is first. A camera that settles is not watched any further.
+     * `on_saturated` (may be empty) is told once per camera, the first time its picture held
+     * steady but saturated (turnaus#2099): camera index, that picture's means, ms into the wait.
      */
-    inline std::vector<Outcome> waitForCameras(size_t cameras, const std::function<std::vector<cv::Mat>()> &read,
-                                               const std::function<long()> &now_ms, long limit_ms,
-                                               const std::function<void()> &pause)
+    inline std::vector<Outcome> waitForCameras(
+        size_t cameras, const std::function<std::vector<cv::Mat>()> &read, const std::function<long()> &now_ms,
+        long limit_ms, const std::function<void()> &pause,
+        const std::function<void(size_t, const Means &, long)> &on_saturated = nullptr)
     {
         std::vector<Watch> watches(cameras);
         const long began = now_ms();
@@ -232,7 +271,12 @@ namespace camera_settle
                     continue;
                 }
                 any = true;
+                const bool told = watches[i].heldSaturated();
                 watches[i].see(meansOf(pictures[i]), now - began);
+                if (!told && watches[i].heldSaturated() && on_saturated)
+                {
+                    on_saturated(i, watches[i].latest(), now - began);
+                }
             }
             if (!any && pause)
             {
@@ -247,6 +291,8 @@ namespace camera_settle
             out[i].waited_ms = out[i].settled ? watches[i].settledAtMs() : now - began;
             out[i].frames = watches[i].frames();
             out[i].spread = watches[i].spread();
+            out[i].means = watches[i].latest();
+            out[i].saturated = watches[i].saturatedNow();
         }
         return out;
     }
@@ -258,6 +304,26 @@ namespace camera_settle
         return buf;
     }
 
+    inline std::string meansText(const Means &m)
+    {
+        return oneDecimal(m.b) + ", " + oneDecimal(m.g) + " and " + oneDecimal(m.r);
+    }
+
+    inline std::string whichEnd(const Means &m)
+    {
+        return m.b >= kSaturatedHigh ? "at or above " + oneDecimal(kSaturatedHigh)
+                                     : "at or below " + oneDecimal(kSaturatedLow);
+    }
+
+    /** turnaus#2099: said once, when a camera first holds steady on a saturated picture. */
+    inline std::string saturatedSentence(int camera, const Means &m, long at_ms)
+    {
+        return "SETTLE: camera " + std::to_string(camera) + " is steady but saturated after " +
+               std::to_string(at_ms) + " ms -- the mean blue, green and red of its picture are " + meansText(m) +
+               ", every one " + whichEnd(m) + ", which is a camera that has not set its exposure yet; "
+               "waiting for the saturated picture to clear (turnaus#2099)";
+    }
+
     /** The per-camera line: how long it was waited for, and whether it settled or hit the limit. */
     inline std::string sentence(int camera, const Outcome &o, long limit_ms)
     {
@@ -265,9 +331,9 @@ namespace camera_settle
         if (o.settled)
         {
             return who + " settled after " + std::to_string(o.waited_ms) + " ms and " + std::to_string(o.frames) +
-                   " frames -- the mean blue, green and red of its picture each stayed within " +
-                   oneDecimal(kSteadyBand) + " of 255 over its last " + std::to_string(kSteadyFrames) +
-                   " frames, so calibration does not average a camera still adjusting its exposure and "
+                   " frames -- the mean blue, green and red of its picture (" + meansText(o.means) +
+                   " of 255) each stayed within a band of " + oneDecimal(kSteadyBand) + " levels over its last " +
+                   std::to_string(kSteadyFrames) + " frames and are not saturated, so calibration does not average a camera still adjusting its exposure and "
                    "white balance (turnaus#2092)";
         }
         if (o.frames == 0)
@@ -275,6 +341,14 @@ namespace camera_settle
             return who + " gave no picture in " + std::to_string(o.waited_ms) + " ms and hit the " +
                    std::to_string(limit_ms) + " ms limit (OD_SETTLE_MS); calibration reads it as it is "
                    "(turnaus#2092)";
+        }
+        if (o.saturated && o.spread <= kSteadyBand)
+        {
+            return who + " hit the " + std::to_string(limit_ms) + " ms limit (OD_SETTLE_MS) after " +
+                   std::to_string(o.waited_ms) + " ms and " + std::to_string(o.frames) +
+                   " frames still saturated -- the mean blue, green and red of its picture are " +
+                   meansText(o.means) + ", every one " + whichEnd(o.means) +
+                   "; it is calibrated on as it is (turnaus#2099)";
         }
         return who + " hit the " + std::to_string(limit_ms) + " ms limit (OD_SETTLE_MS) after " +
                std::to_string(o.waited_ms) + " ms and " + std::to_string(o.frames) +
