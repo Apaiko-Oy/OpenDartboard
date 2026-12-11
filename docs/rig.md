@@ -2257,11 +2257,10 @@ to a probe range (`Server: Windows-Azure-Blob/1.0`). Two suspicions are closed b
   restores the request it saved before `write_request()` added Host (`handle_request`,
   `req = req_save`). Sent on purpose, a carried Host draws **500** "Fastly error: unknown
   domain: github.com" -- not a 403.
-- *httplib re-encodes the signed query.* It does write rscd's literal `+` as `%2B`; the asset
-  host accepts that (206 with curl, 200 through the launcher's transport).
-
-`testers/i2097_check.sh` pins this: a redirect of that shape to another host, whose stub refuses
-a foreign Host and a changed query, is fetched whole by the launcher's own code.
+- *httplib re-encodes the signed query.* It does write rscd's literal `+` as `%2B`. This first
+  look read the asset host accepting that (206 with curl, 200 through the launcher's
+  transport), and **that reading was wrong**: it was a Fastly cache HIT. See "The cause",
+  below.
 
 **The board's launcher is older than 0.1.19 -- read from its journal.** A 0.1.19-or-later launcher
 (#1900) says what the clock was before a fetch, and after a 403 says "trying again, 2 of 3, in 5
@@ -2272,11 +2271,48 @@ the **detector** only (ADR-0077 §1, `release.yml`: "a new launcher is fetched b
 board that took 0.1.16..0.1.19 over the wire still runs the deb's launcher, and #1900's retry
 and clock wait -- written for a 403 at a start on this same board -- have never reached it.
 
-**Not explained: why GitHub answers that launcher 403.** It was not reproduced here. What
-differs between the board and curl on the board is the User-Agent (`cpp-httplib/0.14.3`), the
-TLS stack and the moment (each refusal was the first request after a start). The next look at
-the board should read `dpkg-query -W opendartboard` (the launcher's version) and whether a later
-`OD_UPDATE_NOW` restart (#1900, above) still reads 403.
+**The 403 survived 0.1.22's launcher (2026-12-10, 13:54).** It waited 24 s for the clock,
+asked for 0.1.23 three times, 5 s and 15 s apart, and read 403 each time; `curl -sSfL` on the
+same Pi fetched the 0.1.23 `.deb` fifteen minutes later. So neither the clock nor the missing
+retries was the cause.
+
+**The cause -- measured on the gate PC, 2026-12-11.** GitHub's 302 hands the asset host an Azure
+SAS query whose `rscd` is `attachment%3B+filename%3D...`: the `+` is a space, and the space is
+inside what Azure signed. httplib 0.14.3's own redirect (`ClientImpl::redirect`, then
+`write_request`'s `encode_url`) sends that `+` as `%2B`, a literal plus, so Azure checks
+`attachment;+filename=...` and the signature does not match. In front of Azure sits Fastly
+(`X-Cache: <shield>, <edge>`), and a cache HIT is answered without asking Azure, so the fault
+shows only on a cold asset. Read with curl, one fresh 302 per request, first 100 bytes, on
+assets nobody had asked for that day:
+
+    v0.1.17 tar.gz   %2B (httplib's form)   403  x-ms-error-code: AuthenticationFailed  X-Cache: MISS, MISS
+                     +   (curl's form)      206                                         X-Cache: MISS, MISS
+                     %2B                    206                                         X-Cache: MISS, HIT
+    v0.1.16 tar.gz   %2B                    403  AuthenticationFailed                   X-Cache: MISS, MISS
+                     %2B                    403  AuthenticationFailed                   X-Cache: MISS, MISS
+                     +                      206                                         X-Cache: MISS, MISS
+                     %2B                    206                                         X-Cache: MISS, HIT
+
+Azure's detail on the 403 was `Signature did not match. String to sign used was r ...`. That is
+the board's whole history: the first launcher to ask for a release at the Helsinki edge is
+refused, its retries are refused the same way because nothing warms the cache, and curl -- which
+sends the `+` -- succeeds and warms it, after which the launcher's request succeeds too. That is
+why every refusal was "the first request after a start", why the first look's probe (made after
+curl had run on the board) read 200, and why #1900 read 403 at boot and 200 two hours later. The
+same launcher binary (0.1.22's, arm64 under qemu) fetched 0.1.23 cleanly from the gate PC, whose
+Helsinki edge was already warm.
+
+**The fix.** `odhttp::perform()` no longer lets httplib follow a redirect. A GET that follows
+redirects goes through `getFollowingVerbatim()`, which turns url encoding off and sends each
+hop's request target byte for byte as the `Location` named it. A target it cannot send as it
+stands (a space, a control byte, a relative path) is a transport error, not a guess. The
+caller's headers go only to the host the caller named. `testers/i2097_check.sh` pins this: its
+asset host is the cold edge, and refuses `%2B` with AuthenticationFailed as Azure does. Against
+the tree before the fix the launcher read status=403, the board's symptom, and four lines went red.
+
+**What the fix does not reach.** A Pi's launcher is the `.deb`'s, so a board takes this fix
+only with a hand install of a `.deb` that carries it. Until then, a board's launcher gets the
+release only if somebody has already asked for that asset at the same edge.
 
 **The one-off step for a Pi on a launcher older than 0.1.19.** Not run by #2097. Install the
 current release's `.deb` by hand; it brings the 0.1.22 detector AND a launcher with #1900's
