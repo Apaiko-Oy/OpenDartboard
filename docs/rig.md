@@ -2310,6 +2310,14 @@ caller's headers go only to the host the caller named. `testers/i2097_check.sh` 
 asset host is the cold edge, and refuses `%2B` with AuthenticationFailed as Azure does. Against
 the tree before the fix the launcher read status=403, the board's symptom, and four lines went red.
 
+**The fix against the real GitHub, measured 2026-12-11.** Built with OpenSSL in debian:12
+(`runs-wt-2097b/real/probe.cpp`: `odhttp::get(..., follow_redirects=true)`, which is what the
+launcher's fetch calls), on assets nobody had asked for that day:
+
+    old transport (6eccb0c)  v0.1.14 tar.gz, v0.1.18 tar.gz, v0.1.21 .deb   403 <Error><Code>AuthenticationFailed
+    new transport            v0.1.15, v0.1.19, v0.1.20 tar.gz               200, 2284380 / 2356082 / 2376612 bytes
+    new transport            v0.1.14, v0.1.18 tar.gz (just refused above)   200
+
 **What the fix does not reach.** A Pi's launcher is the `.deb`'s, so a board takes this fix
 only with a hand install of a `.deb` that carries it. Until then, a board's launcher gets the
 release only if somebody has already asked for that asset at the same edge.
