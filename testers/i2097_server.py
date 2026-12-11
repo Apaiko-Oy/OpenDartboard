@@ -10,10 +10,13 @@ of the shape release-assets.githubusercontent.com is handed today: an Azure SAS 
 
 THE ASSET HOST (<asset host>:<asset port>) is release-assets.githubusercontent.com. It
 answers 200 with the good bytes only when the request names it in `Host`; any other Host is
-a request for somebody else's site, and it answers 403 the way the real host answered the
-club board. It answers 403 too when the query is not, byte for byte, the one it signed --
-except that rscd's literal `+` sent as %2B is taken, because the real host takes it
-(measured on 2026-12-09: 206 either way with curl, 200 through v0.1.19's transport).
+a request for somebody else's site. It answers 403 AuthenticationFailed, as Azure does, when
+the query is not byte for byte the one it signed -- and that INCLUDES rscd's literal `+`
+sent as %2B. #2097's first look measured the real host taking %2B (206 with curl, 200
+through v0.1.19's transport), and that was a Fastly cache HIT answering without asking
+Azure. On a cold asset Azure itself answers, and it refuses %2B: measured 2026-12-11 from
+the gate PC, `%2B` 403 AuthenticationFailed "Signature did not match" with X-Cache MISS,MISS
+twice in a row, `+` 206, then `%2B` 206 with X-Cache MISS,HIT. This stub is the cold edge.
 
 ONE LINE PER REQUEST goes to the access log before it is answered:
   `<listener> <status> host=<Host header> <request target>`
@@ -38,9 +41,6 @@ QUERY = (
     "&response-content-type=application%2Foctet-stream"
 )
 SIGNED = ASSET_PATH + "?" + QUERY
-# What httplib 0.14.3 really sends: its encode_url writes the literal `+` in rscd as %2B.
-# The real host accepts that (curl and the v0.1.19 transport, 2026-12-09: 206 and 200).
-SIGNED_PLUS_ENCODED = SIGNED.replace("attachment%3B+", "attachment%3B%2B")
 OWN_HOST = "%s:%d" % (asset_host, asset_port)
 
 
@@ -74,9 +74,11 @@ class Assets(http.server.BaseHTTPRequestHandler):
         if host != OWN_HOST:
             record("assets", 403, host, self.path)
             answer(self, 403, b"wrong Host: this is not the site that was named\n")
-        elif self.path not in (SIGNED, SIGNED_PLUS_ENCODED):
+        elif self.path != SIGNED:
             record("assets", 403, host, self.path)
-            answer(self, 403, b"AuthenticationFailed: the signed query was changed\n")
+            answer(self, 403, b"<Error><Code>AuthenticationFailed</Code>"
+                   b"<AuthenticationErrorDetail>Signature did not match.</AuthenticationErrorDetail></Error>",
+                   [("x-ms-error-code", "AuthenticationFailed")])
         else:
             record("assets", 200, host, self.path)
             answer(self, 200, good)

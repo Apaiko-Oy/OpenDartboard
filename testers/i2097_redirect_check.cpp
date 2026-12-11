@@ -1,5 +1,6 @@
 // turnaus#2097: the launcher's artefact fetch follows GitHub's redirect to the asset host
-// and the asset host is asked as ITSELF. Read testers/i2097_check.sh first.
+// and the asset host is asked as ITSELF, with the signed query exactly as it was handed
+// out. Read testers/i2097_check.sh first.
 //
 // WHAT IS REAL: the launcher's own fetchArtefactOverHttp() -- the function a board calls --
 // and odhttp's POSIX transport under it, pointed by OD_UPDATE_ARTEFACT_BASE at
@@ -82,6 +83,10 @@ int main(int argc, char **argv)
         note(lines[1].find("rscd=attachment%3B") != std::string::npos &&
                  lines[1].find("sig=Zm9vYmFy") != std::string::npos,
              "the signed query reaches the asset host");
+        // #2097, the cause: httplib's own redirect wrote rscd's `+` as %2B, and Azure, asked
+        // on a cold cache, refuses that as a signature that does not match.
+        note(lines[1].find("rscd=attachment%3B+filename%3D") != std::string::npos,
+             "rscd's `+` reaches the asset host as `+`, not re-encoded as %2B (Azure refuses %2B)");
         note(lines[1].rfind("assets 200 ", 0) == 0, "the asset host accepts the request");
     }
     std::cout << (failures == 0 ? "I2097 PASS" : "I2097 FAIL") << std::endl;
