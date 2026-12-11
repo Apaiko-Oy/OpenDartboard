@@ -133,6 +133,192 @@ namespace odhttp
 #endif
     }
 
+#ifndef _WIN32
+    // ------------------------------------------------------------------ redirects, verbatim
+    //
+    // turnaus#2097, MEASURED 2026-12-11. GitHub answers a release download with 302 to
+    // release-assets.githubusercontent.com and an Azure SAS query whose `rscd` is
+    // `attachment%3B+filename%3D...` -- a `+` that means a space, and the space is inside
+    // what Azure signed. httplib 0.14.3's own redirect hands that query to encode_url(),
+    // which writes the `+` as `%2B`: a literal plus, so the value Azure checks is
+    // `attachment;+filename=...` and the signature does not match it. Azure answers 403
+    // AuthenticationFailed, "Signature did not match". It is hidden whenever the asset is
+    // in the Fastly cache in front of Azure, because a cache HIT never asks Azure: so the
+    // first board to ask for a fresh release at a cold edge is refused, every retry is
+    // refused the same way, and curl on the same board -- which sends the `+` -- succeeds
+    // and warms the cache, after which the launcher's request succeeds too. Measured on a
+    // cold asset from the gate PC: `%2B` 403 MISS,MISS (twice); `+` 206; `%2B` again 206
+    // MISS,HIT. docs/rig.md, turnaus#2097, has the lines.
+    //
+    // So a followed redirect is followed HERE, and every hop's request target is sent byte
+    // for byte as the Location named it: url encoding off, no decode, no re-encode. A
+    // target this cannot send as it stands (a space, a control byte, a relative path) is a
+    // transport error rather than a guess at what the server meant.
+
+    const int kMostRedirects = 10;
+
+    /** Where one hop goes: the connection, and the request target exactly as it will be sent. */
+    struct Hop
+    {
+        bool tls = false;
+        std::string host;
+        int port = 0;
+        std::string target;
+        bool valid = false;
+    };
+
+    /** A target goes on the request line untouched, so it must already be one. */
+    inline bool sendableVerbatim(const std::string &target)
+    {
+        if (target.empty() || target[0] != '/')
+        {
+            return false;
+        }
+        for (size_t i = 0; i < target.size(); i++)
+        {
+            const unsigned char c = static_cast<unsigned char>(target[i]);
+            if (c <= 0x20 || c >= 0x7f)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The hop a Location names, read against the hop that answered with it. */
+    inline Hop nextHop(const Hop &from, std::string location)
+    {
+        Hop next;
+        const size_t fragment = location.find('#');
+        if (fragment != std::string::npos)
+        {
+            location.erase(fragment);
+        }
+        std::string rest;
+        if (location.rfind("https://", 0) == 0)
+        {
+            next.tls = true;
+            rest = location.substr(8);
+        }
+        else if (location.rfind("http://", 0) == 0)
+        {
+            rest = location.substr(7);
+        }
+        else if (location.rfind("//", 0) == 0)
+        {
+            next.tls = from.tls;
+            rest = location.substr(2);
+        }
+        else if (!location.empty() && location[0] == '/')
+        {
+            next = from;
+            next.target = location;
+            next.valid = sendableVerbatim(next.target);
+            return next;
+        }
+        else
+        {
+            return next; // a relative path: not guessed at
+        }
+        const size_t end = rest.find_first_of("/?");
+        const std::string authority = rest.substr(0, end);
+        next.target = end == std::string::npos ? std::string("/") : rest.substr(end);
+        if (next.target[0] == '?')
+        {
+            next.target = "/" + next.target;
+        }
+        const size_t colon = authority.rfind(':');
+        if (colon != std::string::npos && authority.find(']') == std::string::npos)
+        {
+            next.host = authority.substr(0, colon);
+            next.port = atoi(authority.c_str() + colon + 1);
+        }
+        else
+        {
+            next.host = authority;
+            next.port = next.tls ? 443 : 80;
+        }
+        next.valid = !next.host.empty() && authority.find('@') == std::string::npos && next.port > 0 &&
+                     sendableVerbatim(next.target);
+        return next;
+    }
+
+    /**
+     * A GET that follows redirects itself, by the rule above. The caller's headers go to the
+     * host the caller named and to no other: a redirect is somebody else's site.
+     */
+    inline Response getFollowingVerbatim(const Url &u, const std::string &path,
+                                         const std::map<std::string, std::string> &headers,
+                                         int connect_timeout_s, int read_timeout_s)
+    {
+        Response r;
+        Hop hop;
+        hop.tls = u.tls;
+        hop.host = u.host;
+        hop.port = u.port;
+        hop.target = u.path_prefix + path;
+        if (hop.target.empty())
+        {
+            hop.target = "/";
+        }
+        hop.valid = sendableVerbatim(hop.target);
+        for (int redirects = 0;; redirects++)
+        {
+            if (!hop.valid)
+            {
+                r.transport_error = redirects == 0 ? "a request path this transport will not send as it stands"
+                                                   : "a redirect to an address this transport will not send as it stands";
+                return r;
+            }
+            if (hop.tls && !tlsAvailable())
+            {
+                r.transport_error = "this build has no TLS transport";
+                return r;
+            }
+            httplib::Client client((hop.tls ? "https://" : "http://") + hop.host + ":" + std::to_string(hop.port));
+            client.set_connection_timeout(connect_timeout_s, 0);
+            client.set_read_timeout(read_timeout_s, 0);
+            client.set_write_timeout(read_timeout_s, 0);
+            client.set_keep_alive(false);
+            client.set_follow_location(false);
+            client.set_url_encode(false);
+            httplib::Headers h;
+            if (hop.tls == u.tls && hop.host == u.host && hop.port == u.port)
+            {
+                for (const auto &kv : headers)
+                {
+                    h.emplace(kv.first, kv.second);
+                }
+            }
+            auto res = client.Get(hop.target.c_str(), h);
+            if (!res)
+            {
+                r.transport_error = httplib::to_string(res.error());
+                return r;
+            }
+            const int status = res->status;
+            const bool redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+            if (redirect && res->has_header("Location"))
+            {
+                if (redirects >= kMostRedirects)
+                {
+                    r.transport_error = "too many redirects";
+                    return r;
+                }
+                hop = nextHop(hop, res->get_header_value("Location"));
+                continue;
+            }
+            r.status = status;
+            r.body = res->body;
+            if (res->has_header("Retry-After"))
+            {
+                r.retry_after_s = atoi(res->get_header_value("Retry-After").c_str());
+            }
+            return r;
+        }
+    }
+#endif
+
     /**
      * One request. Blocks for at most connect_timeout_s + read_timeout_s and never
      * longer; it is called only from a worker thread or from a one-shot command, never
@@ -256,6 +442,14 @@ namespace odhttp
         // https:// address constructs httplib's TLS client, which verifies the server
         // against the system's certificate store; without it the https:// case was
         // refused above and only http:// reaches here.
+        //
+        // turnaus#2097: a GET that follows redirects is getFollowingVerbatim()'s, because
+        // httplib's own redirect re-encodes a signed query and GitHub's asset host refuses
+        // it (above). The one caller that asks is the launcher's artefact fetch.
+        if (follow_redirects && std::string(method) == "GET")
+        {
+            return getFollowingVerbatim(u, path, headers, connect_timeout_s, read_timeout_s);
+        }
         httplib::Client client((u.tls ? "https://" : "http://") + u.host + ":" + std::to_string(u.port));
         client.set_connection_timeout(connect_timeout_s, 0);
         client.set_read_timeout(read_timeout_s, 0);
