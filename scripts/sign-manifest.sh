@@ -130,9 +130,18 @@ grep -Eq 'prime256v1|P-256' "$work/public.txt" \
 
 # The uncompressed point, 04 then X then Y -- update_keys.hpp's own recipe, and an anchor
 # is the same 128 characters with the 04 dropped.
-point="$(
-  awk '/pub:/{reading=1; next} reading{ if ($0 !~ /:/ || $0 ~ /ASN1|NIST/) exit; gsub(/[^0-9a-f]/,""); printf "%s", $0 }' "$work/public.txt"
-)"
+#
+# Read from the DER encoding, never from `-text`. A P-256 SubjectPublicKeyInfo is 91
+# bytes and always ends in the 65-byte point, in every openssl. The text dump is laid
+# out by whichever openssl the runner carries: v0.1.24's Windows job (2026-12-25) met
+# one printing a line width under which the point's last byte stood alone on a line
+# with no colon, the old reader stopped there, and it measured 128 characters where
+# 130 were printed.
+openssl ec -pubin -in "$work/public.pem" -outform DER -out "$work/public.der" > /dev/null 2>&1 \
+  || die "openssl will not encode the public half of $key"
+[ "$(wc -c < "$work/public.der" | tr -d ' ')" -eq 91 ] \
+  || die "the public half of $key is not the 91-byte P-256 encoding"
+point="$(tail -c 65 "$work/public.der" | od -An -v -tx1 | tr -d ' \n\r')"
 [ "${#point}" -eq 130 ] || die "openssl did not print an uncompressed public point (${#point} characters)"
 case "$point" in
   04*) ;;
